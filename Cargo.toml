@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/visioncore-app",
+    "crates/visioncore-common",
+    "crates/visioncore-capture",
+    "crates/visioncore-accessibility",
+    "crates/visioncore-vision",
+    "crates/visioncore-ocr",
+    "crates/visioncore-fusion",
+    "crates/visioncore-tracking",
+    "crates/visioncore-memory",
+    "crates/visioncore-api",
+    "crates/visioncore-runtime",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+axum = { version = "0.8", features = ["ws"] }
+chrono = "0.4"
+futures-util = "0.3"
+subtle = "2.6"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+png = "0.18"
