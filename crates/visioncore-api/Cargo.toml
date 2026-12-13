@@ -1,0 +1,24 @@
+[package]
+name = "visioncore-api"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+visioncore-accessibility = { path = "../visioncore-accessibility" }
+visioncore-capture = { path = "../visioncore-capture" }
+visioncore-common = { path = "../visioncore-common" }
+visioncore-ocr = { path = "../visioncore-ocr" }
+
+[dev-dependencies]
+tower.workspace = true
+tokio-tungstenite = { version = "0.29", features = ["connect"] }
