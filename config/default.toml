@@ -1,0 +1,11 @@
+[server]
+host = "127.0.0.1"
+port = 8765
+
+[privacy]
+exclude_password_fields = true
+exclude_sensitive_windows = true
+sensitive_window_title_patterns = ["password", "private", "incognito", "confidential", "secret"]
+persist_screen_frames = false
+external_upload_enabled = false
+redact_sensitive_values = true
