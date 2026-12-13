@@ -1,0 +1,13 @@
+[package]
+name = "visioncore-tracking"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+visioncore-common = { path = "../visioncore-common" }
+visioncore-fusion = { path = "../visioncore-fusion" }
+visioncore-memory = { path = "../visioncore-memory" }
