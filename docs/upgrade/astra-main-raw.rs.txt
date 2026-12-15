@@ -1,0 +1,271 @@
+#![forbid(unsafe_code)]
+
+use std::{
+    collections::BTreeMap,
+    env,
+    error::Error,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+
+use tokio::{
+    sync::{watch, Mutex},
+    task::JoinHandle,
+    time::timeout,
+};
+use tracing::{error, info, warn};
+use visioncore_api::{ApiState, bind_loopback, control_channel, router};
+use visioncore_common::{CoreError, PrivacyPolicy};
+use visioncore_runtime::{
+    LatestFrameQueue, RuntimeControlSignals, RuntimeMetrics, run_control_worker,
+};
+
+#[derive(Debug, serde::Deserialize)]
+struct Config {
+    server: ServerConfig,
+    privacy: PrivacyConfig,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ServerConfig {
+    host: Ipv4Addr,
+    port: u16,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PrivacyConfig {
+    #[serde(default)]
+    redact_faces: bool,
+    #[serde(default)]
+    redact_plates: bool,
+    #[serde(default)]
+    store_frames: bool,
+}
+
+impl Config {
+    fn parse(input: &str) -> Result<Self, CoreError> {
+        toml::from_str(input).map_err(|error| {
+            CoreError::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("invalid configuration: {error}"),
+            ))
+        })
+    }
+
+    fn privacy_policy(&self) -> PrivacyPolicy {
+        PrivacyPolicy {
+            redact_faces: self.privacy.redact_faces,
+            redact_plates: self.privacy.redact_plates,
+            store_frames: self.privacy.store_frames,
+        }
+    }
+}
+
+fn load_config() -> Result<Config, CoreError> {
+    let path = env::var("VISIONCORE_CONFIG")
+        .unwrap_or_else(|_| "config/default.toml".to_owned());
+    let contents = std::fs::read_to_string(Path::new(&path)).map_err(CoreError::from)?;
+    Config::parse(&contents)
+}
+
+fn latest_frame_queue() -> Result<Arc<LatestFrameQueue>, Box<dyn Error + Send + Sync>> {
+    // TODO-VERIFY: confirm LatestFrameQueue::new() is available in this runtime version.
+    Ok(Arc::new(LatestFrameQueue::new()?))
+}
+
+fn required_token() -> Result<String, Box<dyn Error + Send + Sync>> {
+    let token = env::var("VISIONCORE_TOKEN")
+        .map_err(|_| "VISIONCORE_TOKEN is required")?;
+    if token.as_bytes().len() < 32 {
+        return Err("VISIONCORE_TOKEN must be at least 32 bytes".into());
+    }
+    Ok(token)
+}
+
+async fn shutdown_signal(stop_tx: watch::Sender<bool>) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut terminate = match signal(SignalKind::terminate()) {
+            Ok(signal) => signal,
+            Err(error) => {
+                error!(%error, "could not install SIGTERM handler");
+                let _ = tokio::signal::ctrl_c().await;
+                let _ = stop_tx.send(true);
+                return;
+            }
+        };
+
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                if let Err(error) = result {
+                    warn!(%error, "could not listen for Ctrl-C");
+                }
+            }
+            _ = terminate.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        warn!(%error, "could not listen for Ctrl-C");
+    }
+
+    let _ = stop_tx.send(true);
+}
+
+async fn wait_for_control_worker(task: JoinHandle<()>) {
+    match timeout(Duration::from_secs(5), task).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!(%error, "control worker exited with an error"),
+        Err(_) => warn!("control worker did not stop within five seconds"),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let config = load_config()?;
+    let token = required_token()?;
+    let policy = config.privacy_policy();
+
+    let (control_tx, control_rx) = control_channel();
+    let state = ApiState::new_with_privacy(token, control_tx, policy)
+        .map_err(|error| format!("could not initialize API state: {error:?}"))?;
+
+    let latest_frames = latest_frame_queue()?;
+    let metrics = RuntimeMetrics::default();
+    let signals = RuntimeControlSignals::new();
+
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let control_task = tokio::spawn(run_control_worker(
+        control_rx,
+        signals.clone(),
+        latest_frames.clone(),
+        stop_rx.clone(),
+    ));
+
+    let (fps_tx, fps_rx) = watch::channel(15_u32);
+    let (paused_tx, paused_rx) = watch::channel(false);
+    let _capture_controls = (fps_tx, paused_tx);
+
+    let capture_enabled = env::var_os("DISPLAY").is_some();
+    let capture_task = if capture_enabled {
+        let frames = latest_frames.clone();
+        let capture_metrics = metrics.clone();
+        let capture_stop = stop_rx.clone();
+        Some(tokio::spawn(async move {
+            if let Err(error) = visioncore_runtime::run_x11_capture(
+                frames,
+                capture_metrics,
+                None,
+                0,
+                fps_rx,
+                paused_rx,
+                capture_stop,
+            )
+            .await
+            {
+                error!(%error, "X11 capture stopped; running in degraded mode");
+            }
+        }))
+    } else {
+        warn!("DISPLAY is unset; running in headless degraded mode");
+        None
+    };
+
+    let metrics_state = state.clone();
+    let metrics_runtime = metrics.clone();
+    let metrics_stop = stop_rx.clone();
+    let metrics_task = tokio::spawn(async move {
+        let mut stop = metrics_stop;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                    let (captured, replaced) = metrics_runtime.frame_counters();
+                    metrics_state.set_metrics(captured, replaced);
+
+                    let mut components = BTreeMap::new();
+                    components.insert("api".to_owned(), "ready".to_owned());
+                    components.insert(
+                        "capture".to_owned(),
+                        if capture_enabled { "available" } else { "unavailable" }.to_owned(),
+                    );
+                    components.insert("accessibility".to_owned(), "unknown".to_owned());
+                    components.insert("vision".to_owned(), "unknown".to_owned());
+                    components.insert("ocr".to_owned(), "unknown".to_owned());
+                    metrics_state.set_health(
+                        if capture_enabled { "ready" } else { "degraded" },
+                        components,
+                    );
+                }
+                result = stop.changed() => {
+                    if result.is_err() || *stop.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let address = SocketAddr::new(IpAddr::V4(config.server.host), config.server.port);
+    let listener = bind_loopback(address).await?;
+    info!(address = %address, "Visioncore API listening");
+
+    let server = axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown_signal(stop_tx.clone()));
+    let serve_result = server.await;
+
+    let _ = stop_tx.send(true);
+    let _ = timeout(Duration::from_secs(5), metrics_task).await;
+    wait_for_control_worker(control_task).await;
+
+    if let Some(task) = capture_task {
+        task.abort();
+    }
+
+    serve_result?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_server_configuration() {
+        let config = Config::parse(
+            r#"
+                [server]
+                host = "127.0.0.1"
+                port = 8765
+
+                [privacy]
+                redact_faces = true
+                redact_plates = true
+                store_frames = false
+            "#,
+        )
+        .expect("configuration should parse");
+
+        assert_eq!(config.server.host, Ipv4Addr::LOCALHOST);
+        assert_eq!(config.server.port, 8765);
+        assert!(config.privacy.redact_faces);
+        assert!(config.privacy.redact_plates);
+        assert!(!config.privacy.store_frames);
+    }
+
+    #[test]
+    fn rejects_invalid_configuration() {
+        assert!(Config::parse("not valid TOML").is_err());
+    }
+}
