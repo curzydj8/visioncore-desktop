@@ -1,0 +1,14 @@
+[Unit]
+Description=VisionCore Desktop service (Rust, parallel to till-core on 8765)
+After=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/VisionCore/visioncore-desktop
+EnvironmentFile=%h/.config/visioncore/env
+ExecStart=%h/VisionCore/visioncore-desktop/target/release/visioncore-app
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
