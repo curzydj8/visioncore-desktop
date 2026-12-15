@@ -46,3 +46,8 @@ desktop perception service with a realtime voice pipeline.
 Initial delivery: 11 Rust crates (capture, accessibility, vision, OCR,
 fusion, tracking, memory, API, runtime), till-core Python API on 8765,
 unit/integration coverage, PARTIAL status honestly marked in README.
+
+## 2.1.0 (2026-12-16)
+- Middle-layer collection: unified hub (:8768) with Envelope/EventBus/
+  module registry/permissions; desktop, meeting, browser, office, dev,
+  phone (design + adb status), data modules. See middle/README.md.
