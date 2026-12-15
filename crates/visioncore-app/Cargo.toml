@@ -13,3 +13,5 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 visioncore-api = { path = "../visioncore-api" }
 visioncore-common = { path = "../visioncore-common" }
+axum.workspace = true
+visioncore-runtime = { path = "../visioncore-runtime" }
