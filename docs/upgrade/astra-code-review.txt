@@ -1,0 +1,5 @@
+**CONDITIONAL**
+
+No P0 issues identified. Build and service evidence are consistent with the diff; the four environment dependent test failures were reproduced before the upgrade.
+
+One caveat: health updates begin only after the metrics task’s first two second interval, so `/health` may briefly return stale or unset status after startup.
