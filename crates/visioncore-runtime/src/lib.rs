@@ -14,7 +14,7 @@ use std::{
 use tokio::{
     sync::{Notify, broadcast, mpsc, oneshot, watch},
     task,
-    time::sleep,
+    time::{MissedTickBehavior, interval},
 };
 use visioncore_api::ControlCommand;
 use visioncore_capture::{CaptureError, X11Capture};
@@ -737,6 +737,15 @@ pub async fn run_x11_capture(
         .map_err(|error| RuntimeError::Worker(error.to_string()))?
         .map_err(capture_error)?;
 
+    // Deadline pacing (Astra design): interval ticks are scheduled from a
+    // fixed timeline, so capture duration no longer adds to the frame period.
+    // Missed ticks are skipped instead of bursting to catch up.
+    let mut ticker = {
+        let fps = (*target_fps.borrow()).clamp(1, MAX_TARGET_FPS);
+        let mut ticker = interval(Duration::from_secs_f64(1.0 / f64::from(fps)));
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        ticker
+    };
     loop {
         if *stop.borrow() {
             return Ok(());
@@ -746,7 +755,7 @@ pub async fn run_x11_capture(
             return Err(RuntimeError::InvalidConfiguration);
         }
         tokio::select! {
-            _ = sleep(Duration::from_secs_f64(1.0 / f64::from(fps))) => {
+            _ = ticker.tick() => {
                 if *paused.borrow() {
                     let _ = latest_frames.clear();
                     continue;
@@ -772,6 +781,9 @@ pub async fn run_x11_capture(
                 if changed.is_err() {
                     return Ok(());
                 }
+                let fps = (*target_fps.borrow()).clamp(1, MAX_TARGET_FPS);
+                ticker = interval(Duration::from_secs_f64(1.0 / f64::from(fps)));
+                ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
             }
             changed = paused.changed() => {
                 if changed.is_err() {
