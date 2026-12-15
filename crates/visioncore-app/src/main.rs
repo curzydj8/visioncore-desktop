@@ -1,10 +1,21 @@
 #![forbid(unsafe_code)]
 
 use serde::Deserialize;
-use std::{env, fs, net::Ipv4Addr, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::sync::watch;
 use tracing::Level;
+use visioncore_api::{ApiState, PrivacyPolicy, bind_loopback, control_channel, router};
 use visioncore_common::CoreError;
-use visioncore_api::PrivacyPolicy;
+use visioncore_runtime::{
+    LatestFrameQueue, RuntimeControlSignals, RuntimeMetrics, run_control_worker, run_x11_capture,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +113,37 @@ fn load_config() -> Result<Config, Box<dyn std::error::Error + Send + Sync>> {
     Ok(Config::parse(&source)?)
 }
 
+fn required_token() -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let token = env::var("VISIONCORE_TOKEN").map_err(|_| "VISIONCORE_TOKEN is required")?;
+    if token.len() < 32 {
+        return Err("VISIONCORE_TOKEN must be at least 32 bytes".into());
+    }
+    Ok(token)
+}
+
+async fn shutdown_signal(stop_tx: watch::Sender<bool>) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    let _ = stop_tx.send(true);
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt()
@@ -109,13 +151,94 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .try_init()?;
 
     let config = load_config()?;
-    let privacy_policy = config.privacy_policy();
-    tracing::info!(
-        host = %config.server.host,
-        port = config.server.port,
-        exclude_sensitive_windows = privacy_policy.exclude_sensitive_windows,
-        "configuration validated; service is not started in this stage"
-    );
+    let token = required_token()?;
+    let (control_tx, control_rx) = control_channel();
+    let state = ApiState::new_with_privacy(token, control_tx, config.privacy_policy())
+        .map_err(|error| format!("could not initialize API state: {error:?}"))?;
+
+    let latest_frames = Arc::new(LatestFrameQueue::default());
+    let metrics = Arc::new(RuntimeMetrics::default());
+    let signals = RuntimeControlSignals::new();
+    let (stop_tx, stop_rx) = watch::channel(false);
+
+    let control_task = tokio::spawn(run_control_worker(
+        control_rx,
+        signals.clone(),
+        latest_frames.clone(),
+        stop_rx.clone(),
+    ));
+
+    let capture_enabled = env::var_os("DISPLAY").is_some();
+    let (_fps_tx, fps_rx) = watch::channel(15_u32);
+    let capture_task = if capture_enabled {
+        Some(tokio::spawn(run_x11_capture(
+            latest_frames.clone(),
+            metrics.clone(),
+            None,
+            0,
+            fps_rx,
+            signals.subscribe_paused(),
+            stop_rx.clone(),
+        )))
+    } else {
+        tracing::warn!("DISPLAY is unset; running in headless degraded mode");
+        None
+    };
+
+    {
+        let mut components = BTreeMap::new();
+        components.insert("api".to_owned(), "ready".to_owned());
+        components.insert("capture".to_owned(),
+            if capture_enabled { "running" } else { "unavailable" }.to_owned());
+        components.insert("accessibility".to_owned(), "not_started".to_owned());
+        components.insert("vision".to_owned(), "not_started".to_owned());
+        components.insert("ocr".to_owned(), "not_started".to_owned());
+        state.set_health(if capture_enabled { "ready" } else { "degraded" }, components).await;
+    }
+    let metrics_state = state.clone();
+    let metrics_runtime = metrics.clone();
+    let mut metrics_stop = stop_rx.clone();
+    let metrics_task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                    let (captured, replaced) = metrics_runtime.frame_counters();
+                    metrics_state.set_metrics(captured, replaced).await;
+                    let mut components = BTreeMap::new();
+                    components.insert("api".to_owned(), "ready".to_owned());
+                    components.insert("capture".to_owned(),
+                        if capture_enabled { "running" } else { "unavailable" }.to_owned());
+                    components.insert("accessibility".to_owned(), "not_started".to_owned());
+                    components.insert("vision".to_owned(), "not_started".to_owned());
+                    components.insert("ocr".to_owned(), "not_started".to_owned());
+                    metrics_state.set_health(
+                        if capture_enabled { "ready" } else { "degraded" }, components).await;
+                }
+                changed = metrics_stop.changed() => {
+                    if changed.is_err() || *metrics_stop.borrow() { break; }
+                }
+            }
+        }
+    });
+
+    let address = SocketAddr::new(IpAddr::V4(config.server.host), config.server.port);
+    let listener = bind_loopback(address).await?;
+    tracing::info!(%address, capture_enabled, "VisionCore service listening");
+    let serve_result = axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown_signal(stop_tx.clone()))
+        .await;
+    let _ = stop_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(5), metrics_task).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), control_task).await;
+    if let Some(task) = capture_task {
+        match tokio::time::timeout(Duration::from_secs(5), task).await {
+            Ok(Ok(Err(error))) => tracing::warn!(%error, "capture worker ended with error"),
+            Ok(Err(error)) => tracing::warn!(%error, "capture worker panicked"),
+            Err(_) => tracing::warn!("capture worker did not stop within five seconds"),
+            Ok(Ok(Ok(()))) => {}
+        }
+    }
+    serve_result?;
     Ok(())
 }
 
