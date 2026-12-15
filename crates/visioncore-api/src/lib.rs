@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -529,11 +529,23 @@ pub fn router(state: ApiState) -> Router {
         .with_state(state)
 }
 
+/// Loopback and the Tailscale CGNAT range (100.64.0.0/10) are the only
+/// permitted bind addresses. This deliberately excludes LAN and public
+/// interfaces while allowing token-authenticated tailnet access.
+pub fn is_allowed_bind_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_loopback() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
+        }
+        IpAddr::V6(ip) => ip.is_loopback(),
+    }
+}
+
 pub async fn bind_loopback(address: SocketAddr) -> std::io::Result<TcpListener> {
-    if !address.ip().is_loopback() {
+    if !is_allowed_bind_ip(address.ip()) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "API listener must use a loopback address",
+            "API listener must use a loopback or Tailscale address",
         ));
     }
     TcpListener::bind(address).await
@@ -546,10 +558,10 @@ pub async fn serve_on(address: SocketAddr, state: ApiState) -> std::io::Result<(
 
 async fn serve(listener: TcpListener, state: ApiState) -> std::io::Result<()> {
     let address = listener.local_addr()?;
-    if !address.ip().is_loopback() {
+    if !is_allowed_bind_ip(address.ip()) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "API listener must use a loopback address",
+            "API listener must use a loopback or Tailscale address",
         ));
     }
     axum::serve(listener, router(state))
@@ -1944,10 +1956,13 @@ mod tests {
 
     #[test]
     fn refuses_non_loopback_listener_addresses() {
-        let address: SocketAddr = "0.0.0.0:8765".parse().unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let result = runtime.block_on(bind_loopback(address));
-        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        for raw in ["0.0.0.0:8765", "192.168.1.10:8765", "100.128.0.1:8765"] {
+            let address: SocketAddr = raw.parse().unwrap();
+            let result = runtime.block_on(bind_loopback(address));
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+        assert!(is_allowed_bind_ip("100.100.0.1".parse().unwrap()));
     }
 
     #[test]

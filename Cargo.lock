@@ -1558,7 +1558,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "visioncore-accessibility"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "visioncore-common",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-api"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "chrono",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-app"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "serde",
@@ -1602,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-capture"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "visioncore-common",
  "x11rb",
@@ -1610,7 +1610,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-common"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "toml",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-fusion"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-memory"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-ocr"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "visioncore-common",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-runtime"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "tokio",
@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-tracking"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1669,7 +1669,7 @@ dependencies = [
 
 [[package]]
 name = "visioncore-vision"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "visioncore-capture",
  "visioncore-common",

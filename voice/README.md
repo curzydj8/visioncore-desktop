@@ -39,7 +39,7 @@ Goal (Zhang, 2026-12-15): like ChatGPT voice — detect an utterance, 1s pause =
 
 ## Workshop runbook (2026-12-16 19:30)
 1. ai machine: Tencent Meeting joined by Zhang, mic = VirtualMic, unmute only when speaking.
-2. Enable listening: POST http://100.110.104.8:8767/listen {"enabled":true} (or GET /listen).
+2. Enable listening: POST http://100.100.0.1:8767/listen {"enabled":true} (or GET /listen).
 3. Check GET /health listen=true before Q&A; disable after: POST /listen {"enabled":false}.
 4. Manual speak: POST /say {"text":"..."}.
 5. If false triggers: raise VOICE_VAD_RMS / VOICE_INTERRUPT_RMS in systemd unit, restart voice-agent.

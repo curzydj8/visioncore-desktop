@@ -11,7 +11,9 @@ use std::{
 };
 use tokio::sync::watch;
 use tracing::Level;
-use visioncore_api::{ApiState, PrivacyPolicy, bind_loopback, control_channel, router};
+use visioncore_api::{
+    ApiState, PrivacyPolicy, bind_loopback, control_channel, is_allowed_bind_ip, router,
+};
 use visioncore_common::CoreError;
 use visioncore_runtime::{
     LatestFrameQueue, RuntimeControlSignals, RuntimeMetrics, run_control_worker, run_x11_capture,
@@ -66,9 +68,9 @@ impl Config {
     fn parse(source: &str) -> Result<Self, CoreError> {
         let config: Self = toml::from_str(source)
             .map_err(|_| CoreError::InvalidConfiguration("configuration is invalid".to_owned()))?;
-        if !config.server.host.is_loopback() {
+        if !is_allowed_bind_ip(IpAddr::V4(config.server.host)) {
             return Err(CoreError::InvalidConfiguration(
-                "server.host must be an IPv4 loopback address".to_owned(),
+                "server.host must be an IPv4 loopback or Tailscale address".to_owned(),
             ));
         }
         if config.server.port == 0 {
@@ -221,12 +223,75 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     });
 
-    let address = SocketAddr::new(IpAddr::V4(config.server.host), config.server.port);
-    let listener = bind_loopback(address).await?;
-    tracing::info!(%address, capture_enabled, "VisionCore service listening");
-    let serve_result = axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown_signal(stop_tx.clone()))
-        .await;
+    // Always retain loopback for local tooling. A configured Tailscale
+    // address adds a second, tailnet-only listener on the same port.
+    let mut addresses = vec![SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        config.server.port,
+    )];
+    let configured = SocketAddr::new(IpAddr::V4(config.server.host), config.server.port);
+    if !addresses.contains(&configured) {
+        addresses.push(configured);
+    }
+    let mut listeners = Vec::with_capacity(addresses.len());
+    for address in &addresses {
+        listeners.push(bind_loopback(*address).await?);
+    }
+    tracing::info!(?addresses, capture_enabled, "VisionCore service listening");
+    let (serve_stop_tx, serve_stop_rx) = watch::channel(false);
+    let mut serve_tasks = Vec::with_capacity(listeners.len());
+    for listener in listeners {
+        let mut stop = serve_stop_rx.clone();
+        let app = router(state.clone());
+        serve_tasks.push(tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.changed().await;
+                })
+                .await
+        }));
+    }
+    tokio::select! {
+        _ = shutdown_signal(stop_tx.clone()) => {}
+        result = async {
+            for task in &mut serve_tasks {
+                match task.await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => return Err(error),
+                    Err(error) => return Err(std::io::Error::other(error)),
+                }
+            }
+            Ok::<(), std::io::Error>(())
+        } => {
+            let _ = serve_stop_tx.send(true);
+            let _ = stop_tx.send(true);
+            return result.map_err(Into::into);
+        }
+    }
+    let _ = serve_stop_tx.send(true);
+    let mut serve_result = Ok(());
+    for task in serve_tasks {
+        match tokio::time::timeout(Duration::from_secs(5), task).await {
+            Ok(Ok(result)) => {
+                if serve_result.is_ok() {
+                    serve_result = result;
+                }
+            }
+            Ok(Err(error)) => {
+                if serve_result.is_ok() {
+                    serve_result = Err(std::io::Error::other(error));
+                }
+            }
+            Err(_) => {
+                if serve_result.is_ok() {
+                    serve_result = Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "API listener did not stop within five seconds",
+                    ));
+                }
+            }
+        }
+    }
     let _ = stop_tx.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(5), metrics_task).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), control_task).await;
@@ -265,6 +330,8 @@ mod tests {
     #[test]
     fn rejects_non_loopback_bind_addresses() {
         assert!(Config::parse("[server]\nhost = '0.0.0.0'\nport = 8765\n").is_err());
+        assert!(Config::parse("[server]\nhost = '192.168.1.10'\nport = 8765\n").is_err());
+        assert!(Config::parse("[server]\nhost = '100.100.0.1'\nport = 8766\n").is_ok());
     }
 
     #[test]
