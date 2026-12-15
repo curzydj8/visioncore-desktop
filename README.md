@@ -12,9 +12,13 @@ runtime components, authenticated Axum routes, and privacy controls. These
 capabilities have unit and integration coverage; the X11 capture test was also
 run continuously for ten minutes.
 
-**The product is not yet a running desktop service.** The application entry
-point validates configuration and exits; it does not start the runtime or API
-listener. Several full-system requirements remain PARTIAL or NOT TESTED. See
+**Update 2026-12-15:** `visioncore-app` is now a resident service (control
+worker, optional X11 capture when DISPLAY is set, metrics/health sync,
+graceful shutdown) listening on loopback port 8766, parallel to till-core on
+8765. It requires `VISIONCORE_TOKEN` (>=32 bytes) in the environment. See
+[upgrade notes](docs/upgrade/UPGRADE_2026-12-15.md). Several full-system
+requirements remain PARTIAL or NOT TESTED (on-device FPS and live AT-SPI
+through the new service pending). See
 [known limitations](docs/KNOWN_LIMITATIONS.md) and the [final delivery report](docs/FINAL_REPORT.md).
 
 ## Workspace
@@ -35,8 +39,8 @@ unavailable; it was not installed.
 The application reads `config/default.toml` by default. Set
 `VISIONCORE_CONFIG` to select another TOML file. Configuration rejects unknown
 keys and non-loopback bind addresses. See [configuration](config/README.md)
-and [operations](docs/OPERATIONS.md). Running the application currently only
-validates the configuration; it does not start a service.
+and [operations](docs/OPERATIONS.md). Running the application starts the
+service on the configured loopback address (default 127.0.0.1:8766).
 
 ## Documentation
 
