@@ -1,0 +1,72 @@
+```rust
+use tokio::time::{self, Duration, MissedTickBehavior};
+
+fn frame_interval(fps: u32) -> time::Interval {
+    let mut timer = time::interval(
+        Duration::from_secs_f64(1.0 / fps.max(1) as f64),
+    );
+    timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    timer
+}
+
+let mut ticker = frame_interval(target_fps);
+let mut last_hash = None;
+
+loop {
+    tokio::select! {
+        _ = ticker.tick(), if !paused => {
+            let frame = capture_blocking().await?;
+
+            // Optional unchanged-frame suppression.
+            let hash = sampled_hash(&frame);
+            if last_hash == Some(hash) {
+                continue;
+            }
+
+            publish(frame).await?;
+            last_hash = Some(hash);
+        }
+
+        result = pause_rx.changed() => {
+            if result.is_err() { break; }
+            paused = *pause_rx.borrow_and_update();
+        }
+
+        result = stop_rx.changed() => {
+            if result.is_err() || *stop_rx.borrow_and_update() {
+                break;
+            }
+        }
+
+        result = fps_rx.changed() => {
+            if result.is_err() { break; }
+            target_fps = *fps_rx.borrow_and_update();
+            ticker = frame_interval(target_fps);
+        }
+    }
+}
+```
+
+### Pacing improvement
+
+- **Before:** frame period ≈ `1/fps + capture_time + publish_time`.
+- **After:** frame period ≈ `max(1/fps, capture_time + publish_time)`.
+- `Skip` avoids bursts of catch-up captures after missed deadlines.
+- `interval()` ticks immediately on creation, including FPS changes.
+- Pause/stop responsiveness remains bounded by in-flight capture and publication time.
+
+### Sampled-hash unchanged-frame skip
+
+**Hook:** Immediately after capture, before expensive conversion, encoding, copying, or publication, wherever raw pixels are accessible.
+
+- Sample a spatially distributed pixel grid using a fast noncryptographic hash.
+- Include dimensions and pixel format; respect row stride.
+- Update `last_hash` only after successful publication.
+
+**Risks:**
+- **False unchanged:** Small cursor movements, text edits, or localized changes may fall between samples.
+- **Hash collisions:** Rare but possible.
+- **Stale consumers:** Periodically force publication and reset the hash on resume, source changes, or subscriber reconnection.
+- **Limited savings:** Does not eliminate capture cost, only downstream processing.
+
+**Measurement:** The observed 2.722 FPS corresponds to approximately 367.4 ms per frame. Log configured FPS, capture duration, publication duration, and captured versus published FPS separately to establish whether pacing or capture is the bottleneck.
