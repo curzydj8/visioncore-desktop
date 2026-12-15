@@ -28,3 +28,18 @@ Goal (Zhang, 2026-12-15): like ChatGPT voice — detect an utterance, 1s pause =
 - Decision -> first answer sentence: 5.24s before optimization, 4.11s after (in-process TTS + short chunks + conclusion-first prompt).
 - Consulted Gemini + GPT (gateway) + Astra: adopted in-process TTS, short chunks, conclusion-first; SenseVoice-Small ASR and remote/bot track separation recorded as next step (model transfer over slow WiFi deferred); adaptive VAD <1s not adopted (Zhang spec is 1s pause); gateway realtime WS unusable (drops).
 - Service: systemd user voice-agent on ai, HTTP :8767, listen default on; disable via POST /listen {"enabled":false} when not in meeting.
+
+## Optimization 2026-12-16 (Astra main-wrote, till integrated/tested)
+- ASR: whisper ggml-base (142MB) + initial prompt hotwords + greedy (beam/best-of=1, 16 threads) + correction dictionary. Measured 3 Ethan-TTS sentences: tiny misheard 辛普森悖论/伯克利/IdeaForge (~1.0s); base+prompt near-perfect (~1.2-1.3s); small-q5_1 perfect but ~3s (kept as env option, not default for latency). SenseVoice not adopted: base+prompt already fixes terms, extra runtime not worth it before Workshop.
+- Latency decision->first answer sentence: 4.11s -> 2.61-3.48s across injected runs (best 2.61s, typical ~3.0s; variance from local LLM). Ack (Ethan pre-synthesized) still <0.01s after decision. Breakdown: ASR ~1.3s, LLM first token 0.33-1.1s, first-chunk generation, Piper medium TTS 0.08-0.25s/chunk (preloaded at startup).
+- Voice: Piper zh_CN huayan medium (61MB) replaces x-low; 6 common phrases pre-synthesized with Ethan (qwen3-tts) in cache dir, cache-first playback.
+- Barge-in verified by injected speech during answer: playback interrupted, turn_summary interrupted=true, spoken/in-progress text logged. Fixes: interrupt counter no longer reset per chunk, decay instead of reset, adaptive threshold factor 0.5 (reference must not include current frame), INTERRUPT_RMS=450 for meeting levels. Spec kept: 1s pause turn-end, ~1s sustained speech interrupts.
+- Log: seq + utterance_id on events, turn_summary with stage timings (AV-sync).
+- listen defaults false (VOICE_LISTEN_DEFAULT=false) to avoid false triggers.
+
+## Workshop runbook (2026-12-16 19:30)
+1. ai machine: Tencent Meeting joined by Zhang, mic = VirtualMic, unmute only when speaking.
+2. Enable listening: POST http://100.110.104.8:8767/listen {"enabled":true} (or GET /listen).
+3. Check GET /health listen=true before Q&A; disable after: POST /listen {"enabled":false}.
+4. Manual speak: POST /say {"text":"..."}.
+5. If false triggers: raise VOICE_VAD_RMS / VOICE_INTERRUPT_RMS in systemd unit, restart voice-agent.
