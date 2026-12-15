@@ -367,6 +367,25 @@ def data_handler(action, params):
         return {"hits":hits}
     raise ValueError("unsupported action: "+action)
 
+_cache={}
+CACHE_TTL=5.0
+CACHEABLE={("desktop","windows"),("desktop","screen_text"),("browser","fetch"),("office","list_dir")}
+WRITE_ACTIONS={("office","write_text"),("office","write_csv"),("meeting","say"),("meeting","listen"),("dev","run")}
+import concurrent.futures as _cf
+_pool=_cf.ThreadPoolExecutor(max_workers=8)
+def _wrap(name,h):
+    def wrapped(action,params):
+        if os.getenv("VISIONCORE_HUB_READONLY")=="1" and (name,action) in WRITE_ACTIONS:
+            raise PermissionError("read-only mode: "+name+"."+action)
+        key=(name,action,json.dumps(params,sort_keys=True))
+        now=time.monotonic()
+        if (name,action) in CACHEABLE and key in _cache and now-_cache[key][0]<CACHE_TTL:
+            return dict(_cache[key][1], _cached=True)
+        fut=_pool.submit(h,action,params)
+        result=fut.result(timeout=float(os.getenv("VISIONCORE_INVOKE_TIMEOUT","30")))
+        if (name,action) in CACHEABLE: _cache[key]=(now,result)
+        return result
+    return wrapped
 MODULES={"desktop":desktop_handler,"meeting":meeting_handler,"browser":browser_handler,
          "office":office_handler,"dev":dev_handler,"phone":phone_handler,"data":data_handler}
 
@@ -374,7 +393,7 @@ if __name__ == "__main__":
     token=os.getenv("VISIONCORE_HUB_TOKEN","")
     if not token: raise SystemExit("VISIONCORE_HUB_TOKEN required")
     hub=Hub(token, os.getenv("VISIONCORE_LOG", str(Path.home()/"visioncore-hub.jsonl")))
-    for name,h in MODULES.items(): hub.modules.register(name,h)
+    for name,h in MODULES.items(): hub.modules.register(name,_wrap(name,h))
     host=os.getenv("VISIONCORE_HUB_HOST","127.0.0.1")
     port=int(os.getenv("VISIONCORE_HUB_PORT","8768"))
     with ThreadingHTTPServer((host,port),API) as server:
