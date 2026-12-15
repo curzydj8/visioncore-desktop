@@ -1303,6 +1303,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -1588,6 +1589,7 @@ dependencies = [
 name = "visioncore-app"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "serde",
  "tokio",
  "toml",
@@ -1595,6 +1597,7 @@ dependencies = [
  "tracing-subscriber",
  "visioncore-api",
  "visioncore-common",
+ "visioncore-runtime",
 ]
 
 [[package]]
