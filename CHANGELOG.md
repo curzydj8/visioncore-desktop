@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.0 — 2026-12-16 (layered recognition)
+
+- `meeting/layers.py`: L1 framework regions (line/box segmentation),
+  L2 OCR text with boxes, L3 color/state-color analysis, L4 meeting
+  semantics, L5 temporal diff; `annotate()` draws L1+L2 overlays.
+- Measured on ai machine with a real Windows VM Tencent Meeting frame:
+  48 L1 regions, 61 L2 words, 1.12s full snapshot; unit tests 2/2.
+- Dual-system (Ubuntu + Windows VM) same-meeting 5-minute test NOT yet
+  verified: Windows Tencent Meeting installed and launched, blocked at
+  phone-binding login which only the account owner can complete.
+
 ## 2.3.0 — 2026-12-16
 
 Meeting dual-channel reply + structured Tencent Meeting recognition
