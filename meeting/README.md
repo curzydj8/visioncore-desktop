@@ -55,3 +55,23 @@ can never fire.
   (VAD+ASR+LLM+TTS+GUI clicks), first answer sentence ~3s, rule-based
   autonomy, proper nouns still misheard. The middle layer fixes connection
   and verifiability; it does not make the model realtime.
+
+## Dual channels + structured recognition (2.3.0, Astra design)
+- **Audio/message independent**: `/reply {text,audio,chat}` runs message and
+  audio in parallel threads with separate locks; gui_lock only wraps short
+  GUI transactions (clicks/chat input), never synthesis/playback. Chat during
+  audio playback is not blocked (unit-tested <1s while 1.2s playback runs).
+- **Chat fast path**: clipboard -> paste -> Ctrl+A/Ctrl+C input readback
+  exact compare -> Enter. OCR is async diagnostics only, never a send gate
+  (2026-12-16 OCR false negative delayed a correct reply ~3 minutes).
+  Readback mismatch still blocks Enter (no garbled half-sentences).
+- **State-aware toggles**: hand/muted tracked internally, second speak does
+  not toggle hand down; `POST /state_sync {hand_raised,muted}` to correct.
+- **Echo suppression**: playback window +1.5s ignores heard triggers.
+- **Watchdog**: auto reply deadline 55s (<60s bound), honest failed/queued.
+- **Recognition** `GET /recognize` + `/recognize/elements|labels|members|chat|voice|window`:
+  structured snapshot with source+confidence per field. Sources: AT-SPI
+  (measured unavailable for wemeetapp Qt on ai), window geometry, calibrated
+  regions + cropped region OCR (labels/members/chat heuristics), PipeWire
+  nodes, voice-agent health/events, meeting-agent state. No cookies/local
+  app databases read. Region boxes in config `regions` (calibrate per layout).
