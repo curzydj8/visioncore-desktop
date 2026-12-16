@@ -1,0 +1,19 @@
+[Unit]
+Description=VisionCore meeting agent (one-key speak / verified chat / auto interaction)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/VisionCore/meeting
+Environment=DISPLAY=:0
+Environment=PIPER_BIN=%h/.local/bin/piper
+Environment=PIPER_MODEL=%h/VisionCore/voice/zh-medium.onnx
+Environment=VOICE_CACHE_DIR=%h/VisionCore/meeting/cache
+Environment=VOICE_MIC_TARGET=virtual-mic-sink
+Environment=MEETING_RECORD_TARGET=virtual-mic
+ExecStart=/usr/bin/python3 %h/VisionCore/meeting/meeting_agent.py --scripts %h/VisionCore/meeting/scripts.json --config %h/VisionCore/meeting/config.json --log %h/VisionCore/meeting/events.jsonl serve --host 127.0.0.1 --port 8769
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
