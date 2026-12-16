@@ -262,7 +262,8 @@ def desktop_handler(action, params):
     raise ValueError("unsupported action: "+action)
 
 def meeting_handler(action, params):
-    base="http://127.0.0.1:8767"
+    base="http://127.0.0.1:8767"          # voice pipeline
+    agent="http://127.0.0.1:8769"         # meeting agent (one-key speak/chat/auto)
     if action=="health":
         st,body=_get(base+"/health"); return {"status":st,"data":json.loads(body)}
     if action=="events":
@@ -271,6 +272,13 @@ def meeting_handler(action, params):
         data=json.dumps(params).encode()
         req=urllib.request.Request(base+"/"+action,data=data,headers={"Content-Type":"application/json"})
         with urllib.request.urlopen(req,timeout=30) as r:
+            return {"status":r.status,"data":json.loads(r.read())}
+    if action in ("status","scripts"):
+        st,body=_get(agent+"/"+action); return {"status":st,"data":json.loads(body)}
+    if action in ("prepare","speak","chat","auto","heard","record","abort"):
+        data=json.dumps(params).encode()
+        req=urllib.request.Request(agent+"/"+action,data=data,headers={"Content-Type":"application/json"})
+        with urllib.request.urlopen(req,timeout=120) as r:
             return {"status":r.status,"data":json.loads(r.read())}
     raise ValueError("unsupported action: "+action)
 
@@ -370,7 +378,7 @@ def data_handler(action, params):
 _cache={}
 CACHE_TTL=5.0
 CACHEABLE={("desktop","windows"),("desktop","screen_text"),("browser","fetch"),("office","list_dir")}
-WRITE_ACTIONS={("office","write_text"),("office","write_csv"),("meeting","say"),("meeting","listen"),("dev","run")}
+WRITE_ACTIONS={("office","write_text"),("office","write_csv"),("meeting","say"),("meeting","listen"),("meeting","speak"),("meeting","chat"),("meeting","auto"),("meeting","record"),("dev","run")}
 import concurrent.futures as _cf
 _pool=_cf.ThreadPoolExecutor(max_workers=8)
 def _wrap(name,h):
