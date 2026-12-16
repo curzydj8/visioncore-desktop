@@ -83,8 +83,20 @@ def detect(path: str, min_w: int = 40, min_h: int = 30) -> Dict[str, Any]:
             elif abs(x2 - x1) <= 2 and length >= 100:
                 v_lines.append({"x": int(x1), "y0": int(min(y1, y2)),
                                 "y1": int(max(y1, y2)), "length": int(length)})
-    h_lines.sort(key=lambda l: -l["length"])
-    v_lines.sort(key=lambda l: -l["length"])
+    # Merge collinear segments (Astra): same y/x within 4px, gap <=30px.
+    def _merge(lines, axis, a, b):
+        merged = []
+        for l in sorted(lines, key=lambda l: (l[axis], l[a])):
+            if merged and abs(l[axis] - merged[-1][axis]) <= 4 \
+                    and l[a] - merged[-1][b] <= 30:
+                m = merged[-1]
+                m[b] = max(m[b], l[b]); m[a] = min(m[a], l[a])
+                m["length"] = m[b] - m[a]
+            else:
+                merged.append(dict(l))
+        return sorted(merged, key=lambda l: -l["length"])
+    h_lines = _merge(h_lines, "y", "x0", "x1")
+    v_lines = _merge(v_lines, "x", "y0", "y1")
 
     def line_support(box):
         """Fraction of the 4 borders covered by a long line within 4px."""
