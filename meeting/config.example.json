@@ -12,5 +12,25 @@
     900,
     680
   ],
-  "_calibrated": false
+  "_calibrated": false,
+  "regions": {
+    "labels": [
+      0,
+      620,
+      1024,
+      768
+    ],
+    "members": [
+      700,
+      80,
+      1024,
+      620
+    ],
+    "chat": [
+      640,
+      80,
+      1024,
+      620
+    ]
+  }
 }
