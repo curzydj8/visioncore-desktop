@@ -16,6 +16,11 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
+try:
+    from recognize import Recognizer
+except Exception:
+    Recognizer = None
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -365,7 +370,19 @@ class MeetingAgent:
         self.last_events: List[Dict[str, Any]] = []
         self.timings: Dict[str, Any] = {}
         self.prompt_card: Dict[str, Any] = {}
-        self.operation_lock = threading.Lock()
+        # Dual independent channels (Astra design 2026-12-16): message and
+        # audio never block each other; gui_lock only wraps short GUI
+        # transactions (clicks / chat input), never synthesis or playback.
+        self.gui_lock = threading.Lock()
+        self.audio_lock = threading.Lock()
+        self.synth_lock = threading.Lock()
+        self.operation_lock = self.gui_lock  # compat alias, short sections only
+        self.hand_raised = False
+        self.muted = True
+        self.playback_until = 0.0
+        self.jobs = {}
+        self.jobs_lock = threading.Lock()
+        self.recognizer = None
         self.abort_event = threading.Event()
         self.auto_enabled = False
         self.auto_cooldown = float(os.environ.get("AUTO_COOLDOWN_SECONDS", "8"))
@@ -403,7 +420,7 @@ class MeetingAgent:
         return json.loads(self.config_path.read_text(encoding="utf-8"))
 
     def prepare(self, script_id: str) -> Dict[str, Any]:
-        with self.operation_lock:
+        with self.synth_lock:
             self._set_state("PREPARING", script_id=script_id)
             scripts = self._load_scripts()
             if script_id not in scripts:
@@ -458,7 +475,7 @@ class MeetingAgent:
     def prepare_text(self, title: str, segments: List[str],
                      points: Optional[List[str]] = None) -> Dict[str, Any]:
         """Arm ad-hoc segments (auto-reply) without writing scripts.json."""
-        with self.operation_lock:
+        with self.synth_lock:
             self._set_state("PREPARING", script_id="adhoc")
             started = self.driver.now()
             try:
@@ -486,27 +503,43 @@ class MeetingAgent:
             self._set_state("ARMED", script_id="adhoc")
             return self.status()
 
+    def _gui_click(self, name: str) -> None:
+        with self.gui_lock:
+            self.driver.click(name)
+
+    def sync_state(self, hand_raised=None, muted=None) -> Dict[str, Any]:
+        if hand_raised is not None:
+            self.hand_raised = bool(hand_raised)
+        if muted is not None:
+            self.muted = bool(muted)
+        self._record("state_sync", hand_raised=self.hand_raised, muted=self.muted)
+        return self.status()
+
     def speak(self) -> Dict[str, Any]:
-        with self.operation_lock:
+        with self.audio_lock:
             if self.state != "ARMED":
                 message = "必须先 prepare() 并进入 ARMED，当前状态是 " + self.state
                 self._record("speak_rejected", reason=message)
                 raise RuntimeError(message)
             if not self.wavs:
                 raise RuntimeError("没有已准备好的音频")
-
             self.abort_event.clear()
             unmuted = False
             started = self.driver.now()
             self.timings = {"trigger_mono": started}
             self.last_spoken_text = " ".join(self.prompt_card.get("segments", []))
+            est = float(self.prompt_card.get("estimated_seconds", 5))
+            self.playback_until = started + est + 1.5  # echo suppression window
             try:
                 self._set_state("RAISING")
-                self.driver.click("raise_hand")
+                if not self.hand_raised:
+                    self._gui_click("raise_hand")
+                    self.hand_raised = True
                 self._set_state("UNMUTING")
-                self.driver.click("mute_toggle")
-                unmuted = True
-
+                if self.muted:
+                    self._gui_click("mute_toggle")
+                    self.muted = False
+                    unmuted = True
                 self._set_state("SPEAKING")
                 for index, wav in enumerate(self.wavs):
                     if self.abort_event.is_set():
@@ -515,24 +548,21 @@ class MeetingAgent:
                     if index == 0:
                         self.timings["first_play_call_mono"] = self.driver.now()
                         self.timings["trigger_to_first_sound_ms"] = round(
-                            (self.timings["first_play_call_mono"] - started) * 1000,
-                            1,
-                        )
+                            (self.timings["first_play_call_mono"] - started) * 1000, 1)
                     self._record("segment_play", index=index, wav=wav)
-                    self.driver.play_wav(wav)
-
-                self.timings["speak_ms"] = round(
-                    (self.driver.now() - started) * 1000, 1
-                )
+                    self.driver.play_wav(wav)  # no gui_lock: chat stays live
+                self.timings["speak_ms"] = round((self.driver.now() - started) * 1000, 1)
             except Exception as exc:
                 self.last_error = str(exc)
                 self._set_state("ERROR", reason=self.last_error)
                 raise
             finally:
-                if unmuted:
+                self.playback_until = self.driver.now() + 1.5
+                if unmuted and not self.muted:
                     self._set_state("MUTING")
                     try:
-                        self.driver.click("mute_toggle")
+                        self._gui_click("mute_toggle")
+                        self.muted = True
                     except Exception as exc:
                         self.last_error = "静音失败: " + str(exc)
                         self._record("mute_failed", reason=self.last_error)
@@ -541,79 +571,133 @@ class MeetingAgent:
             return self.status()
 
     def chat(self, text: str, verify_only: bool = False) -> Dict[str, Any]:
+        """Fast path: clipboard -> paste -> select-all copy readback compare
+        -> Enter. OCR is async diagnostics only, never a send gate
+        (2026-12-16: OCR small-text false negative blocked a correct
+        message for ~3 minutes). Readback mismatch = no Enter, so garbled
+        half-sentences still cannot be sent."""
         if not text or not text.strip():
             raise RuntimeError("聊天内容为空")
-        with self.operation_lock:
-            started = self.driver.now()
-            screenshot = str(
-                Path(self.cache_dir) / ("chat-" + str(int(time.time() * 1000)) + ".png")
-            )
-            try:
+        if "\x00" in text or len(text) > 2000:
+            raise RuntimeError("聊天内容不合法")
+        started = self.driver.now()
+        try:
+            with self.gui_lock:  # short input transaction only
                 self.driver.clipboard_set(text)
-                actual = self.driver.clipboard_get()
-                expected_hash = sha256_text(text)
-                actual_hash = sha256_text(actual)
-                if actual_hash != expected_hash:
+                if sha256_text(self.driver.clipboard_get()) != sha256_text(text):
                     raise RuntimeError("剪贴板读回 SHA-256 不一致")
-
                 if verify_only:
-                    self._record(
-                        "chat_verified",
-                        verify_only=True,
-                        text_sha256=expected_hash,
-                    )
-                    return {
-                        "ok": True,
-                        "verify_only": True,
-                        "text_sha256": expected_hash,
-                    }
-
+                    self._record("chat_verified", verify_only=True)
+                    return {"ok": True, "verify_only": True,
+                            "elapsed_ms": round((self.driver.now()-started)*1000,1)}
                 self.driver.click("chat_input")
-                time.sleep(0.15)
+                time.sleep(0.12)
                 self.driver.key("ctrl", "v")
-                time.sleep(0.35)  # paste is async; screenshot too early = false OCR fail
-                self.driver.screenshot(screenshot)
-                ocr = self.driver.ocr(screenshot)
-                normalized_ocr = normalize_text(ocr)
-                normalized_text = normalize_text(text)
-                # OCR often drops the first/last few glyphs (verified on ai:
-                # head chars missed). Accept any 6-char window from the head
-                # and tail regions; garbled half-sentences still fail both.
-                def _windows(region: str):
-                    return [region[i:i + 6] for i in range(0, max(1, len(region) - 5))
-                            if len(region[i:i + 6]) == 6] or [region]
-                head_windows = _windows(normalized_text[:12])
-                tail_windows = _windows(normalized_text[-12:])
-                if not any(w in normalized_ocr for w in head_windows) or \
-                        not any(w in normalized_ocr for w in tail_windows):
-                    raise RuntimeError(
-                        "OCR 未同时包含文本首尾关键片段"
-                        f" head={head_windows!r} tail={tail_windows!r}"
-                    )
-
+                time.sleep(0.18)
+                self.driver.key("ctrl", "a")
+                self.driver.key("ctrl", "c")
+                time.sleep(0.08)
+                readback = self.driver.clipboard_get()
+                if readback.rstrip("\r\n") != text.rstrip("\r\n"):
+                    raise RuntimeError("输入框读回不一致，未发送: %r" % readback[:80])
+                self.driver.key("Right")
                 self.driver.key("Return")
-                result = {
-                    "ok": True,
-                    "sent": True,
-                    "ocr": ocr,
-                    "elapsed_ms": round((self.driver.now() - started) * 1000, 1),
-                }
-                self._record("chat_sent", **result)
-                return result
+            result = {"ok": True, "sent": True, "verify": "input_readback",
+                      "elapsed_ms": round((self.driver.now() - started) * 1000, 1)}
+            self._record("chat_sent", **result)
+            threading.Thread(target=self._chat_ocr_diag, daemon=True).start()
+            return result
+        except Exception as exc:
+            self.last_error = str(exc)
+            self._record("chat_blocked", reason=self.last_error)
+            return {"ok": False, "sent": False, "reason": self.last_error,
+                    "elapsed_ms": round((self.driver.now() - started) * 1000, 1)}
+
+    def _chat_ocr_diag(self) -> None:
+        try:
+            shot = str(Path(self.cache_dir) / ("chat-diag-%d.png" % (time.time()*1000)))
+            self.driver.screenshot(shot)
+            self._record("chat_ocr_diag", ocr=self.driver.ocr(shot)[:500])
+        except Exception as exc:
+            self._record("chat_ocr_diag_failed", reason=str(exc))
+
+    def reply(self, text: str, audio: bool = True, chat: bool = True) -> Dict[str, Any]:
+        """Dual-channel reply: message and audio run in parallel threads,
+        neither waits for the other. Returns job id immediately."""
+        job_id = uuid.uuid4().hex[:12]
+        job = {"job_id": job_id, "text": text,
+               "message": "queued" if chat else "disabled",
+               "audio": "queued" if audio else "disabled",
+               "created_mono": self.driver.now()}
+        with self.jobs_lock:
+            self.jobs[job_id] = job
+        def run_chat():
+            t0 = self.driver.now()
+            r = self.chat(text)
+            with self.jobs_lock:
+                job["message"] = "sent" if r.get("sent") else "failed"
+                job["message_ms"] = round((self.driver.now()-t0)*1000, 1)
+                job["message_result"] = r
+        def run_audio():
+            t0 = self.driver.now()
+            try:
+                ack = os.environ.get("MEETING_AUTO_ACK", "我在。")
+                self.prepare_text("回复", [ack, text])
+                r = self.speak()
+                with self.jobs_lock:
+                    job["audio"] = "played"
+                    job["audio_first_sound_ms"] = round(
+                        (self.driver.now()-t0)*1000, 1)
+                    job["audio_timings"] = r.get("timings", {})
             except Exception as exc:
-                self.last_error = str(exc)
-                self._set_state("CHAT_BLOCKED", reason=self.last_error)
-                self._record(
-                    "chat_blocked",
-                    reason=self.last_error,
-                    screenshot=screenshot,
-                )
-                return {
-                    "ok": False,
-                    "sent": False,
-                    "reason": self.last_error,
-                    "screenshot": screenshot,
-                }
+                with self.jobs_lock:
+                    job["audio"] = "failed"; job["audio_error"] = str(exc)
+        if chat:
+            threading.Thread(target=run_chat, daemon=True).start()
+        if audio:
+            threading.Thread(target=run_audio, daemon=True).start()
+        return {"job_id": job_id, "status_url": "/jobs/" + job_id}
+
+    def job_status(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            return dict(job) if job else None
+
+    def recognize(self, part: str = "all") -> Dict[str, Any]:
+        if Recognizer is None:
+            raise RuntimeError("recognize 模块不可用")
+        if self.recognizer is None:
+            self.recognizer = Recognizer(
+                config=self._load_config(),
+                ocr_region=self._ocr_region,
+                agent_status=lambda: {"state": self.state,
+                                      "hand_raised": self.hand_raised,
+                                      "muted": self.muted})
+        if part == "all":
+            return self.recognizer.snapshot()
+        fn = {"elements": self.recognizer.elements, "labels": self.recognizer.labels,
+              "members": self.recognizer.members, "chat": self.recognizer.chat,
+              "voice": self.recognizer.voice, "window": self.recognizer.window}.get(part)
+        if fn is None:
+            raise RuntimeError("未知 recognize 分项: " + part)
+        return fn()
+
+    def _ocr_region(self, region: str) -> str:
+        """Cropped region OCR from calibrated config regions; empty if the
+        region is not calibrated (never full-screen OCR as primary path)."""
+        cfg = self._load_config()
+        box = cfg.get("regions", {}).get(region)
+        if not box or len(box) != 4:
+            return ""
+        shot = str(Path(self.cache_dir) / ("region-%s.png" % region))
+        crop = str(Path(self.cache_dir) / ("region-%s-crop.png" % region))
+        try:
+            self.driver.screenshot(shot)
+            from PIL import Image
+            Image.open(shot).crop(tuple(box)).save(crop)
+            return self.driver.ocr(crop)
+        except Exception:
+            return ""
 
     def abort(self) -> Dict[str, Any]:
         self.abort_event.set()
@@ -621,7 +705,9 @@ class MeetingAgent:
             self.driver.stop_playback()
         finally:
             try:
-                self.driver.click("mute_toggle")
+                if not self.muted:
+                    self._gui_click("mute_toggle")
+                    self.muted = True
             except Exception as exc:
                 self._record("abort_mute_failed", reason=str(exc))
             self._set_state("IDLE")
@@ -639,6 +725,10 @@ class MeetingAgent:
             "timings": self.timings,
             "prompt_card": self.prompt_card,
             "auto_enabled": self.auto_enabled,
+            "hand_raised": self.hand_raised,
+            "muted": self.muted,
+            "channels": {"message": "independent", "audio": "independent"},
+            "echo_suppression_active": self.driver.now() < self.playback_until,
             "recent_events": self.last_events[-10:],
         }
 
@@ -687,6 +777,8 @@ class MeetingAgent:
         self._record("heard", text=text, speaker=speaker, heard_mono=heard_mono)
         if not self.auto_enabled:
             return {"triggered": False, "reason": "auto_disabled"}
+        if heard_mono < self.playback_until:
+            return {"triggered": False, "reason": "echo_suppression"}
         if self.last_spoken_text and normalize_text(self.last_spoken_text) in normalize_text(text):
             return {"triggered": False, "reason": "self_trigger"}
         rule = self._rule_match(text)
@@ -700,36 +792,29 @@ class MeetingAgent:
         reply = self._generate_reply(text)
         self._record("auto_trigger", rules=rule["rules"], reply=reply)
         generated_mono = self.driver.now()
-
-        try:
-            # Ack segment first (cache-hit after first use) so first sound
-            # does not wait for the full reply synthesis on later triggers.
-            ack = os.environ.get("MEETING_AUTO_ACK", "我在。")
-            self.prepare_text("自主回复", [ack, reply],
-                              points=["回应触发内容", "只使用已知信息"])
-            prepared_mono = self.driver.now()
-            result = self.speak()
-            first_sound_ms = result["timings"].get("trigger_to_first_sound_ms")
-            timing = {
-                "heard_to_rule_ms": round((reply_started - heard_mono) * 1000, 1),
-                "rule_to_reply_ms": round((generated_mono - reply_started) * 1000, 1),
-                "reply_to_prepared_ms": round((prepared_mono - generated_mono) * 1000, 1),
-                "prepared_to_sound_ms": first_sound_ms,
-                # first sound, NOT end of playback
-                "heard_to_first_sound_ms": round(
-                    (prepared_mono - heard_mono) * 1000 + (first_sound_ms or 0), 1
-                ),
-            }
-            self._record("auto_complete", timing=timing)
-            return {
-                "triggered": True,
-                "rules": rule["rules"],
-                "reply": reply,
-                "timing": timing,
-            }
-        except Exception as exc:
-            self._record("auto_failed", reason=str(exc))
-            return {"triggered": True, "reply": reply, "error": str(exc)}
+        # Dual channel: message first-class, audio parallel; watchdog 55s
+        # (hard bound <60s: report failed/queued honestly, never fake sent).
+        job = self.reply(reply, audio=True, chat=True)
+        deadline = heard_mono + float(os.environ.get("AUTO_REPLY_DEADLINE", "55"))
+        status = {}
+        while self.driver.now() < deadline:
+            status = self.job_status(job["job_id"]) or {}
+            if status.get("message") in ("sent", "failed") and \
+                    status.get("audio") in ("played", "failed"):
+                break
+            time.sleep(0.05)
+        timing = {
+            "heard_to_rule_ms": round((reply_started - heard_mono) * 1000, 1),
+            "rule_to_reply_ms": round((generated_mono - reply_started) * 1000, 1),
+            "message_ms": status.get("message_ms"),
+            "audio_first_sound_ms": status.get("audio_first_sound_ms"),
+            "heard_to_message_ms": round((self.driver.now() - heard_mono) * 1000, 1)
+                if status.get("message") == "sent" else None,
+            "deadline_exceeded": self.driver.now() >= deadline,
+        }
+        self._record("auto_complete", timing=timing, job=status)
+        return {"triggered": True, "rules": rule["rules"], "reply": reply,
+                "job": status, "timing": timing}
 
     def record(self, seconds: float) -> Dict[str, Any]:
         if seconds <= 0 or seconds > 600:
@@ -823,6 +908,13 @@ class MeetingHandler(BaseHTTPRequestHandler):
                 self._json(200, self.agent.status())
             elif parsed.path == "/scripts":
                 self._json(200, self.agent.list_scripts())
+            elif parsed.path == "/recognize":
+                self._json(200, self.agent.recognize("all"))
+            elif parsed.path.startswith("/recognize/"):
+                self._json(200, self.agent.recognize(parsed.path.split("/", 2)[2]))
+            elif parsed.path.startswith("/jobs/"):
+                job = self.agent.job_status(parsed.path.split("/", 2)[2])
+                self._json(200 if job else 404, job or {"error": "job not found"})
             elif parsed.path == "/":
                 body = """
 <!doctype html>
@@ -874,6 +966,13 @@ refresh(); setInterval(refresh, 1000);
                     str(payload.get("text", "")),
                     str(payload.get("speaker", "")),
                 )
+            elif parsed.path == "/reply":
+                result = self.agent.reply(str(payload.get("text", "")),
+                                          bool(payload.get("audio", True)),
+                                          bool(payload.get("chat", True)))
+            elif parsed.path == "/state_sync":
+                result = self.agent.sync_state(payload.get("hand_raised"),
+                                               payload.get("muted"))
             elif parsed.path == "/record":
                 result = self.agent.record(float(payload.get("seconds", 0)))
             else:
