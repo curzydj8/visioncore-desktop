@@ -23,6 +23,12 @@ try:
     import contours
 except Exception:
     contours = None
+try:
+    import tracking
+    TRACKER = tracking.Tracker()
+except Exception:
+    tracking = None
+    TRACKER = None
 
 EVENTS = deque(maxlen=500)
 SUBS = []
@@ -138,6 +144,16 @@ class H(BaseHTTPRequestHandler):
                                env=env, capture_output=True, timeout=5)
                 res = contours.detect("/dev/shm/vc-frame.png")
                 res["rectangles"] = res["rectangles"][:30]
+                # Channel C (additive, 2.5.0 fields unchanged for A/B):
+                # rescored candidates + cross-frame tracked windows.
+                if tracking is not None and TRACKER is not None:
+                    tight = tracking.rescore(
+                        res["window_candidates"], res["h_lines"],
+                        res["v_lines"], res["size"],
+                        TRACKER.confirmed_boxes())
+                    res["window_candidates_v2"] = tight
+                    res["tracked_windows"] = TRACKER.update(tight)
+                    res["tracker_frame"] = TRACKER.frame
                 self._json({"ok": True, **res})
         elif self.path == "/recent":
             self._json({"events": list(EVENTS)[-50:]})
