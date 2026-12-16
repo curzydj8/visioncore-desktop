@@ -19,6 +19,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from collections import deque
 
 import layers
+try:
+    import contours
+except Exception:
+    contours = None
 
 EVENTS = deque(maxlen=500)
 SUBS = []
@@ -125,6 +129,16 @@ class H(BaseHTTPRequestHandler):
                     time.sleep(0.1)
             except Exception:
                 SUBS.remove(q)
+        elif self.path == "/contours":
+            if contours is None:
+                self._json({"ok": False, "error": "opencv unavailable"}, 503)
+            else:
+                env = {**os.environ, "DISPLAY": ":0"}
+                subprocess.run(["scrot", "-o", "/dev/shm/vc-frame.png"],
+                               env=env, capture_output=True, timeout=5)
+                res = contours.detect("/dev/shm/vc-frame.png")
+                res["rectangles"] = res["rectangles"][:30]
+                self._json({"ok": True, **res})
         elif self.path == "/recent":
             self._json({"events": list(EVENTS)[-50:]})
         else:
