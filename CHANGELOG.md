@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.6.0 — 2026-12-16 (L0 tracking + score tightening)
+
+- `meeting/tracking.py`: cross-frame tracker (greedy IoU>=0.3 association
+  per Astra review, confirm 2 hits, 5-miss tolerance, EMA smoothing,
+  stable IDs) + candidate rescoring (continuous border coverage, <2
+  strong borders dropped unless matching a confirmed track, NMS 0.6).
+- ai machine real-frame validation (10 frames, wmctrl truth): v1
+  15.2 candidates, precision@0.5 0.159, recall@0.5 1.0 -> v2
+  4.4 candidates, precision@0.5 0.36, recall@0.5 1.0 (not dropped),
+  mean best IoU 0.674 -> 0.644, latency avg 69ms. Tracked-confirmed
+  recall@0.5 0.9 (confirmation delay). See meeting/TRACKING-20261216.md.
+- Middle layer `:8770 GET /contours` returns window_candidates_v2 +
+  tracked_windows (additive, 2.5.0 fields unchanged); deployed on ai.
+
 ## 2.5.0 — 2026-12-16 (L0 contour foundation)
 
 - `meeting/contours.py`: L0 contour lines — Canny + contours + rectangle
