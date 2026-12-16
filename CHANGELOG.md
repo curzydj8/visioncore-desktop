@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 — 2026-12-16 (L0 contour foundation)
+
+- `meeting/contours.py`: L0 contour lines — Canny + contours + rectangle
+  candidates + Hough long lines + line-pair synthesis for occluded
+  windows (Astra dual-channel review), IoU evaluation vs wmctrl truth.
+- ai machine measured: occluded recall IoU>=0.5 went 0.0 -> 1.0
+  (mean best IoU 0.694, 54-68ms); precision still weak (11-12 candidates
+  for ~3 windows), IoU>=0.8 recall 0 when occluded. See
+  `meeting/CONTOURS-L0-20261216.md`.
+- Middle layer `:8770 GET /contours` deployed on ai; tests 3/3.
+
 ## 2.4.0 — 2026-12-16 (layered recognition)
 
 - `meeting/layers.py`: L1 framework regions (line/box segmentation),
