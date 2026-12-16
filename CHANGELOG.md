@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.0 — 2026-12-16
+
+Meeting dual-channel reply + structured Tencent Meeting recognition
+(Astra strong-reasoning design, till integration/tests):
+- Audio and message replies are independent parallel channels (`/reply`
+  async job); gui_lock only wraps short GUI transactions, synthesis and
+  playback never block chat. Chat fast path = clipboard paste + input
+  readback exact compare; OCR demoted to async diagnostics (its false
+  negative delayed a correct reply ~3 minutes in a real meeting).
+- State-aware raise-hand/mute (no blind toggle), echo-suppression window,
+  55s auto-reply watchdog (<60s bound, honest failure reporting).
+- `GET /recognize` structured snapshot: window/elements/labels/members/
+  chat/voice/controls with source+confidence. AT-SPI measured unavailable
+  for wemeetapp (Qt) on ai machine; fallback calibrated regions + cropped
+  OCR + PipeWire + voice-agent events. No credentials/local DBs read.
+
 ## 2.0.0 — 2026-12-16
 
 Major release: VisionCore goes from a config-checking prototype to a resident
