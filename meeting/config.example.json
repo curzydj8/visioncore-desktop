@@ -1,0 +1,16 @@
+{
+  "_comment": "Copy to config.json and calibrate coordinates on the meeting window (xdotool getmouselocation). Coordinates are absolute screen pixels.",
+  "raise_hand": [
+    1200,
+    740
+  ],
+  "mute_toggle": [
+    1080,
+    740
+  ],
+  "chat_input": [
+    900,
+    680
+  ],
+  "_calibrated": false
+}
