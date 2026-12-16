@@ -51,3 +51,25 @@ unit/integration coverage, PARTIAL status honestly marked in README.
 - Middle-layer collection: unified hub (:8768) with Envelope/EventBus/
   module registry/permissions; desktop, meeting, browser, office, dev,
   phone (design + adb status), data modules. See middle/README.md.
+
+## 2.2.0 — 2026-12-16 (meeting module, Workshop failure-driven)
+- New `meeting/` module (core by GPT-6.3 Astra, integrated/tested by till),
+  HTTP :8769, systemd user unit `meeting-agent`, hub `meeting` actions
+  extended (status/scripts/prepare/speak/chat/auto/heard/record/abort).
+- One-key speak state machine IDLE->PREPARING->ARMED->RAISING->UNMUTING->
+  SPEAKING->MUTING->IDLE: prepare() pre-synthesizes all segments (sha256
+  cache) + prompt card; speak() raise/unmute/play/mute in one trigger.
+  ai-machine simulated meeting (real Piper/virtual-mic): trigger-to-first-
+  sound 0.7ms, prepare cold 2.2s / warm 1ms.
+- Verified chat: clipboard paste only (never IME typing), readback SHA-256,
+  screenshot + OCR head/tail windows must pass before Return; failure =
+  CHAT_BLOCKED, no Enter, screenshot kept. Simulated chat window sent 1.7s.
+- Autonomous interaction: mentioned/topic/question rules with cooldown and
+  self-trigger guard, ack-first reply; heard-to-first-sound 1.86s first
+  trigger, 1.8ms cached. Prompt card on prepare; /record captures the
+  VirtualMic source (4s RMS 1577 measured).
+- Safety: uncalibrated coordinates (`_calibrated:false`) refuse clicks;
+  raise-hand failure never clicks mute; optional MEETING_TOKEN auth.
+- Known limits: simulated-meeting verified only, not re-tested in a real
+  host-permission meeting; still a serial local pipeline, not end-to-end
+  realtime speech-to-speech.
