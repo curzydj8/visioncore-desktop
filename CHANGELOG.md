@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — 2026-12-20 (minimal modules, not wired, not real-machine verified)
+
+- `modules/win-agent/`: Windows agent + UIA skeleton (Astra core),
+  :8771 contract aligned with :8770, mock backend tests 8/8.
+- `modules/l0-score/`: historical-edge validation scoring, synthetic
+  A/B only (clean P@0.5 0.667->1.000, occluded P@0.8 0.250->0.667);
+  no claim against real-frame baseline. Tests 5/5.
+- `modules/meeting-structure/`: members/chat structuring parser
+  (AMD lane), synthetic samples, tests 23/23.
+- `modules/review-20261220.md`: review with P0 auth gaps; minimal
+  modularization steps. `docs/oss-research-20261220.md`: OSS survey.
+- ai machine unreachable this round: all of the above is local-only,
+  real-meeting capability still NOT proven.
+
 ## 2.6.0 — 2026-12-16 (L0 tracking + score tightening)
 
 - `meeting/tracking.py`: cross-frame tracker (greedy IoU>=0.3 association
