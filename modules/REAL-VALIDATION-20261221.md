@@ -27,15 +27,25 @@ Tests (local VM and ai machine, identical): element-ref 16, action-verify
   readback identical. Deliberately wrong expect: executed=True,
   verified=False, ok=False. False success = 0 in this checklist.
 - GET /input-state FAILED on guest: GetTickCount called on user32
-  (it is kernel32). Fixed in repo after validation; guest redeploy +
-  re-verify still owed (guest SSH blocked by Hide.me kill-switch dialog,
-  left for Zhang to decide; deployment used ISO media swap).
+  (it is kernel32). Fixed in repo after validation.
+- REDEPLOY + RE-VERIFY 2026-12-21 22:54 CST (Zhang: Hide.me exited,
+  guest SSH unblocked): fixed win_agent.py (md5
+  a8233e6cb25f4b7099ccde2e61c1c4b4, hash-matched repo/ai/guest) scp'd
+  to guest (old backed up win_agent.py.bak-20261221-pre-inputstate-fix;
+  read-only attrib from ISO copy cleared), VisionCoreWinAgent task
+  restarted, /health ok v0.2.0 uia. /input-state now ok: idle_ms
+  192610→281297 across checks, foreground_window reported, ~0.4ms.
+  element-ref re-verify: forged stale ref click executed=False
+  ok=False ref_gone. action-verify re-verify (Notepad edit, interactive
+  session): type+expect correct executed/verified/ok True readback
+  identical; deliberately wrong expect executed=True verified=False
+  ok=False. False success = 0. Notepad closed unsaved, test task removed.
 - Old agent backed up in guest (win_agent.py.bak-20261221-pre-v020);
   agent left running, Notepad closed unsaved.
 
 ## Not proven / owed
 - Heavy-desktop scoped-query timing vs old 3s full-tree.
-- /input-state after kernel32 fix on guest; VISIONCORE_WIN_TOKEN still
-  unset (loopback only; non-loopback bind now refuses without token).
+- VISIONCORE_WIN_TOKEN still unset (loopback only; non-loopback bind
+  now refuses without token).
 - Real-meeting autonomy: still NOT proven. This round is foundation:
   verify loop, stale-id, scoped query, RapidOCR, trajectory, InputGuard.
