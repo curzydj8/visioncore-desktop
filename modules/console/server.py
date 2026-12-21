@@ -22,6 +22,8 @@ import struct
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -37,6 +39,93 @@ WS_READ_TIMEOUT_S = 120.0
 WS_SEND_TIMEOUT_S = 2.0
 MAX_CAMERA_STREAM_S = 300.0
 DEFAULT_INDEX_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
+
+AMD_DEFAULT_BASE_URL = "https://developer.amd.com.cn/radeon/api/v1"
+AMD_DEFAULT_MODEL = "Qwen4-35B-A3B"
+# User words that ask the AI to look at the camera / screen frame.
+VISION_KEYWORDS = ("看", "画面", "摄像头", "识别", "理解", "直播", "屏幕", "图里", "图上")
+AI_SYSTEM_PROMPT = (
+    "你是 VisionCore 中间层的助手 till，运行在用户本地设备上。"
+    "回答简洁、具体；涉及画面时只描述真实看到的内容，不确定就明说。"
+)
+
+
+class AmdChatResponder:
+    """OpenAI-compatible chat responder backed by the AMD Radeon API.
+
+    The API key comes from the environment only (AMD_RADEON_API_KEY,
+    falling back to AMD_RADEON_API_KEY_2); it is never stored in state,
+    broadcast to clients, or written to disk by this module.
+    """
+
+    def __init__(self, api_key, base_url=AMD_DEFAULT_BASE_URL,
+                 model=AMD_DEFAULT_MODEL, timeout_s=60.0):
+        if not api_key:
+            raise ValueError("AMD API key is required")
+        self._api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout_s = float(timeout_s)
+
+    @classmethod
+    def from_env(cls):
+        """Build from env, or return None when AI reply is off / no key."""
+        if os.environ.get("VISIONCORE_AI_REPLY", "1") == "0":
+            return None
+        key = (os.environ.get("AMD_RADEON_API_KEY")
+               or os.environ.get("AMD_RADEON_API_KEY_2"))
+        if not key:
+            return None
+        return cls(
+            key,
+            base_url=os.environ.get("AMD_RADEON_BASE_URL", AMD_DEFAULT_BASE_URL),
+            model=os.environ.get("VISIONCORE_AMD_MODEL", AMD_DEFAULT_MODEL),
+        )
+
+    def __call__(self, history, frame=None):
+        """history: [{role, text}]; frame: (bytes, content_type) or None."""
+        messages = [{"role": "system", "content": AI_SYSTEM_PROMPT}]
+        for item in history[-10:]:
+            role = item.get("role")
+            if role not in ("user", "assistant"):
+                continue
+            messages.append({"role": role, "content": item.get("text", "")})
+        if frame is not None and messages[-1]["role"] == "user":
+            messages.insert(1, {"role": "system", "content":
+                "用户消息随附的图片就是摄像头当前帧（或当前屏幕画面），"
+                "请直接基于它回答，不要说没有收到画面。"})
+            data, content_type = frame
+            if content_type in ("image/jpeg", "image/png"):
+                encoded = base64.b64encode(data).decode("ascii")
+                messages[-1] = {"role": "user", "content": [
+                    {"type": "text", "text": messages[-1]["content"]},
+                    {"type": "image_url", "image_url": {
+                        "url": f"data:{content_type};base64,{encoded}"}},
+                ]}
+        payload = json.dumps({
+            "model": self.model, "messages": messages, "max_tokens": 800,
+            # Qwen thinking mode adds ~15s; console replies must be snappy
+            "chat_template_kwargs": {"enable_thinking": False},
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + "/chat/completions", data=payload,
+            headers={"Authorization": "Bearer " + self._api_key,
+                     "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as resp:
+                body = json.load(resp)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"AMD API HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"AMD API unreachable: {exc}") from exc
+        try:
+            text = body["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("AMD API returned an unexpected body") from exc
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError("AMD API returned an empty reply")
+        return text.strip()
+
 
 
 def compute_accept_key(key: str) -> str:
@@ -356,6 +445,7 @@ class _ConsoleHTTPServer(ThreadingHTTPServer):
         allow_no_auth: bool,
         frame_provider: Any,
         index_path: str,
+        ai_responder: Any = None,
         max_connections: int = MAX_CONNECTIONS,
         http_read_timeout_s: float = HTTP_READ_TIMEOUT_S,
         ws_read_timeout_s: float = WS_READ_TIMEOUT_S,
@@ -366,6 +456,8 @@ class _ConsoleHTTPServer(ThreadingHTTPServer):
         self.allow_no_auth = allow_no_auth
         self.frame_provider = frame_provider
         self.index_path = index_path
+        self.ai_responder = ai_responder
+        self._ai_lock = threading.Lock()
         self.max_connections = int(max_connections)
         self.http_read_timeout_s = float(http_read_timeout_s)
         self.ws_read_timeout_s = float(ws_read_timeout_s)
@@ -427,6 +519,53 @@ class _ConsoleHTTPServer(ThreadingHTTPServer):
     def unregister_client(self, client_id: str) -> None:
         with self._clients_lock:
             self._clients.pop(client_id, None)
+
+    def maybe_ai_reply(self, action: dict[str, Any]) -> None:
+        """If a user chat message arrived and an AI responder is wired,
+        answer it in a background thread and broadcast the reply.
+
+        Replies are serialized (one in flight); a vision frame is
+        attached only when the user asks to look and the camera switch
+        is on. Failures surface as a system message, never a fake reply.
+        """
+        if self.ai_responder is None:
+            return
+        if action.get("type") != "chat.send" or action.get("role", "user") != "user":
+            return
+        text = action.get("text", "")
+
+        def work() -> None:
+            with self._ai_lock:
+                frame = None
+                if (self.frame_provider is not None and self.store.camera_on()
+                        and any(word in text for word in VISION_KEYWORDS)):
+                    try:
+                        result = self.frame_provider()
+                    except Exception:
+                        result = None
+                    if isinstance(result, bytes):
+                        frame = (result, "image/jpeg")
+                    elif (isinstance(result, tuple) and len(result) == 2
+                          and isinstance(result[0], bytes)):
+                        frame = result
+                self.broadcast(self.store.apply(
+                    {"type": "voice.state", "state": "speaking"}, "ai"))
+                try:
+                    history = self.store.snapshot()["chat"]
+                    reply = self.ai_responder(history, frame)
+                    message = self.store.apply(
+                        {"type": "chat.send", "role": "assistant",
+                         "text": reply}, "ai")
+                except Exception as exc:
+                    message = self.store.apply(
+                        {"type": "chat.send", "role": "system",
+                         "text": f"AI 回复失败：{exc}"}, "ai")
+                self.broadcast(message)
+                self.broadcast(self.store.apply(
+                    {"type": "voice.state", "state": "idle"}, "ai"))
+
+        threading.Thread(target=work, daemon=True,
+                         name="visioncore-ai-reply").start()
 
     def broadcast(self, message: dict[str, Any]) -> None:
         payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode(
@@ -590,6 +729,8 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "clients": self.server.client_count(),
                     "camera_provider": self.server.frame_provider is not None,
+                    "ai_provider": self.server.ai_responder is not None,
+                    "ai_model": getattr(self.server.ai_responder, "model", None),
                 },
             )
             return
@@ -658,6 +799,7 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             return
 
         self.server.broadcast(message)
+        self.server.maybe_ai_reply(action)
         self._json(
             200,
             {
@@ -989,6 +1131,7 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
                             return
                         continue
                     self.server.broadcast(broadcast_message)
+                    self.server.maybe_ai_reply(action)
         except (OSError, ConnectionError):
             pass
         finally:
@@ -1006,6 +1149,7 @@ def make_server(
     allow_no_auth: bool = False,
     frame_provider: Any = None,
     index_path: str | None = None,
+    ai_responder: Any = None,
     max_connections: int = MAX_CONNECTIONS,
     http_read_timeout_s: float = HTTP_READ_TIMEOUT_S,
     ws_read_timeout_s: float = WS_READ_TIMEOUT_S,
@@ -1022,6 +1166,7 @@ def make_server(
         allow_no_auth=allow_no_auth,
         frame_provider=frame_provider,
         index_path=resolved_index,
+        ai_responder=ai_responder,
         max_connections=max_connections,
         http_read_timeout_s=http_read_timeout_s,
         ws_read_timeout_s=ws_read_timeout_s,
@@ -1045,9 +1190,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    ai_responder = AmdChatResponder.from_env()
+    if ai_responder is not None:
+        print(f"AI reply on: AMD {ai_responder.model} via {ai_responder.base_url}",
+              file=sys.stderr)
     server = make_server(
         host=args.host,
         port=args.port,
+        ai_responder=ai_responder,
         token=token,
         allow_no_auth=args.allow_no_auth,
     )
