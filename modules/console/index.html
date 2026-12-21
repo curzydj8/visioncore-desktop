@@ -322,7 +322,7 @@ let camPollTimer = null, camWanted = false;
 const $ = (id) => document.getElementById(id);
 
 // ---------- token / connection ----------
-$("token").value = sessionStorage.getItem("vc-console-token") || "";
+$("token").value = new URLSearchParams(location.search).get("token") || sessionStorage.getItem("vc-console-token") || "";
 function token() { return $("token").value.trim(); }
 function authQuery() { const t = token(); return t ? "?token=" + encodeURIComponent(t) : ""; }
 function setConn(on, text) {
