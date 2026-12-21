@@ -688,3 +688,106 @@ class LimitsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AiReplyTest(ServerTestBase):
+    """AMD responder wiring, with a fake responder (no network)."""
+
+    def make_ai_server(self, responder, frame_provider=None):
+        self.server.shutdown()
+        self.server.server_close()
+        self.server = console.make_server(
+            host="127.0.0.1", port=0, token=TOKEN,
+            frame_provider=frame_provider, index_path=self.index_path,
+            ai_responder=responder,
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def wait_chat(self, count, timeout=5.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            status, _, data = self.http("GET", "/state")
+            chat = json.loads(data)["state"]["chat"]
+            if len(chat) >= count:
+                return chat
+            time.sleep(0.05)
+        self.fail(f"chat did not reach {count} messages: {chat}")
+
+    def test_user_message_gets_assistant_reply(self):
+        seen = {}
+
+        def responder(history, frame):
+            seen["history"] = history
+            seen["frame"] = frame
+            return "你好，我是 till"
+
+        self.make_ai_server(responder)
+        status, _, data = self.http("GET", "/health", token=None)
+        health = json.loads(data)
+        self.assertTrue(health["ai_provider"])
+        self.http("POST", "/action",
+                  {"type": "chat.send", "role": "user", "text": "你好"})
+        chat = self.wait_chat(2)
+        self.assertEqual(chat[1]["role"], "assistant")
+        self.assertEqual(chat[1]["text"], "你好，我是 till")
+        self.assertIsNone(seen["frame"])
+
+    def test_vision_keyword_attaches_frame_when_camera_on(self):
+        seen = {}
+
+        def responder(history, frame):
+            seen["frame"] = frame
+            return "看到画面了"
+
+        self.make_ai_server(
+            responder,
+            frame_provider=lambda: (b"\x89PNG-fake", "image/png"))
+        self.http("POST", "/action", {"type": "camera.toggle", "on": True})
+        self.http("POST", "/action",
+                  {"type": "chat.send", "role": "user",
+                   "text": "看一下画面里有什么"})
+        chat = self.wait_chat(2)
+        self.assertEqual(chat[1]["text"], "看到画面了")
+        self.assertEqual(seen["frame"], (b"\x89PNG-fake", "image/png"))
+
+    def test_no_frame_when_camera_off(self):
+        seen = {}
+
+        def responder(history, frame):
+            seen["frame"] = frame
+            return "摄像头没开"
+
+        self.make_ai_server(
+            responder,
+            frame_provider=lambda: (b"\x89PNG-fake", "image/png"))
+        self.http("POST", "/action",
+                  {"type": "chat.send", "role": "user", "text": "看画面"})
+        self.wait_chat(2)
+        self.assertIsNone(seen["frame"])
+
+    def test_responder_failure_surfaces_as_system_message(self):
+        def responder(history, frame):
+            raise RuntimeError("AMD API HTTP 500")
+
+        self.make_ai_server(responder)
+        self.http("POST", "/action",
+                  {"type": "chat.send", "role": "user", "text": "hi"})
+        chat = self.wait_chat(2)
+        self.assertEqual(chat[1]["role"], "system")
+        self.assertIn("AI 回复失败", chat[1]["text"])
+
+    def test_assistant_message_does_not_trigger_reply(self):
+        calls = []
+
+        def responder(history, frame):
+            calls.append(history)
+            return "loop"
+
+        self.make_ai_server(responder)
+        self.http("POST", "/action",
+                  {"type": "chat.send", "role": "assistant", "text": "hi"})
+        time.sleep(0.4)
+        self.assertEqual(calls, [])
