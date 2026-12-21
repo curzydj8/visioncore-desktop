@@ -18,3 +18,12 @@ Not wired into production paths until real-machine validation on ai.
 Open-source research that informed these: ../docs/oss-research-20261220.md
 (OmniParser element table, pywinauto/FlaUI/Windows-MCP, OSWorld-G
 evaluation, screenpipe design-only since its 2026 license change).
+
+## P0 round 2026-12-21 (consult route, real-machine validated)
+- `element-ref/` — stale-id-safe element references + resolve (Astra core). Tests 16/16.
+- `action-verify/` — executed != verified expectation checks (Astra core). Tests 14/14.
+- `trajectory/` — SQLite task/action/snapshot audit store. Tests 11/11.
+- `input-guard/` — human-takeover detection, fail-closed. Tests 24/24.
+- `rapid-ocr/` — RapidOCR preferred, tesseract fallback, backend labelled. Tests 7/7, ai real-desktop verified.
+- `win-agent/` v0.2.0 — scoped window query, ref+expect act, input-state. Tests 46/46, guest verified (see REAL-VALIDATION-20261221.md).
+- `review-20261221-p0.md` — AMD-lane review P0x4/P1x14; P0s fixed same round.
