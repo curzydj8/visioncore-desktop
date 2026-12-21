@@ -20,7 +20,17 @@ function consoleUrl(env) {
   const base = (env.VISIONCORE_CONSOLE_URL || "http://127.0.0.1:8772").replace(/\/+$/, "");
   return base + "/";
 }
-if (typeof module !== "undefined") module.exports = { windowOptions, consoleUrl };
+function shellConfig(env) {
+  // Token goes only to the page this shell loads (the console backend the
+  // token belongs to), via the preload bridge; never logged.
+  return {
+    url: consoleUrl(env),
+    endName: process.platform === "win32" ? "windows" : "linux",
+    hasToken: !!env.VISIONCORE_CONSOLE_TOKEN,
+    token: env.VISIONCORE_CONSOLE_TOKEN || "",
+  };
+}
+if (typeof module !== "undefined") module.exports = { windowOptions, consoleUrl, shellConfig };
 
 // Only run Electron when actually under Electron (keeps node --check /
 // unit tests of the pure helpers working without the runtime).
@@ -47,9 +57,6 @@ if (electron && electron.app) {
       ]));
     } catch (e) { /* tray unavailable on some Linux desktops; window still works */ }
   });
-  ipcMain.handle("visioncore:config", () => ({
-    url: consoleUrl(process.env), endName: process.platform === "win32" ? "windows" : "linux",
-    hasToken: !!process.env.VISIONCORE_CONSOLE_TOKEN,
-  }));
+  ipcMain.handle("visioncore:config", () => shellConfig(process.env));
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 }
