@@ -1,4 +1,5 @@
-// Preload bridge: exposes only config (no token value) to the page.
+// Preload bridge: exposes shell config (incl. console token for auto-fill)
+// to the page this shell loads; nothing else.
 "use strict";
 try {
   const { contextBridge, ipcRenderer } = require("electron");
