@@ -135,8 +135,8 @@ class StateStoreTest(unittest.TestCase):
             {
                 "chat": [],
                 "content": {"title": "", "body": ""},
-                "panels": {"chat": True, "content": True, "camera": True,
-                           "voice": True, "api": True},
+                "panels": {"chat": True, "content": True, "camera": False,
+                           "voice": False, "api": False},
                 "voice": {"state": "idle", "level": 0.0},
                 "camera": {"on": False, "seq": 0},
             },
@@ -152,8 +152,8 @@ class StateStoreTest(unittest.TestCase):
         self.assertIn("ts", msg["state"]["chat"][0])
 
         msg = store.apply({"type": "panel.toggle", "panel": "camera"}, "c1")
-        self.assertFalse(msg["state"]["panels"]["camera"])
-        self.assertEqual(msg["action"]["visible"], False)
+        self.assertTrue(msg["state"]["panels"]["camera"])
+        self.assertEqual(msg["action"]["visible"], True)
         msg = store.apply({"type": "panel.toggle", "panel": "camera", "visible": True}, "c2")
         self.assertTrue(msg["state"]["panels"]["camera"])
 
