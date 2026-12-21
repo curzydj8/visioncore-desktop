@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("assert");
-const { windowOptions, consoleUrl } = require("./main.js");
+const { windowOptions, consoleUrl, shellConfig } = require("./main.js");
 let n = 0; const ok = (c, m) => { assert(c, m); n++; };
 const win = windowOptions("win32"), lin = windowOptions("linux");
 ok(win.frame === false && win.alwaysOnTop === true, "floating frameless");
@@ -8,4 +8,6 @@ ok(win.transparent === true && lin.transparent === false, "linux transparency of
 ok(win.webPreferences.contextIsolation && !win.webPreferences.nodeIntegration, "isolated");
 ok(consoleUrl({}) === "http://127.0.0.1:8772/", "default url");
 ok(consoleUrl({ VISIONCORE_CONSOLE_URL: "http://192.168.1.5:8772/" }) === "http://192.168.1.5:8772/", "lan url");
+ok(shellConfig({ VISIONCORE_CONSOLE_TOKEN: "t123" }).token === "t123", "shell passes token for auto-fill");
+ok(shellConfig({}).token === "" && shellConfig({}).hasToken === false, "no token -> empty");
 console.log(`desktop shell: ${n} checks passed`);
