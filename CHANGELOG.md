@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased — 2026-12-20 (minimal modules, not wired, not real-machine verified)
+## Unreleased — 2026-12-22 (mic / camera / console, local only)
+
+- `modules/mic/`: capture + EnergyVAD (>1s pause) + whisper.cpp interface (Astra core). Tests 34/34.
+- `modules/camera/`: V4L2/mock frames, snapshot, MJPEG (Astra core). Tests 27/27.
+- `modules/console/`: multi-device sync floating-window UI + stdlib WS server (Astra core). Tests 40/40.
+- AMD review P0x0/P1x16, P1s fixed. ai machine off: real hardware/browser/multi-device NOT verified.
+
+## Unreleased — 2026-12-20 (minimal modules; evening real-machine round)
+
+- P0 auth fixed+deployed on ai: middle :8770 and meeting-agent :8769
+  require Bearer VISIONCORE_TOKEN (env, systemd EnvironmentFile);
+  no-token 401 verified, hub/middle callers updated. See
+  modules/REAL-VALIDATION-20261220.md.
+- l0-score real-frame A/B (20f x2 scenes): v3 P@0.5 0.275/0.236 vs
+  v2 0.313/0.291 — v3 NOT wired, production stays v2.
+- meeting-structure real OCR replay: OCR too degraded, NOT wired.
+- win-agent: Windows guest off, UIA checklist pending.
 
 - `modules/win-agent/`: Windows agent + UIA skeleton (Astra core),
   :8771 contract aligned with :8770, mock backend tests 8/8.
