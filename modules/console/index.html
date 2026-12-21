@@ -14,10 +14,14 @@
   html[data-theme="dark"] header{background:linear-gradient(rgba(15,23,42,.96),rgba(15,23,42,.75))}
   html[data-theme="dark"] select,html[data-theme="dark"] textarea,html[data-theme="dark"] input[type="text"],html[data-theme="dark"] #token{background:#0f172a}
   *{box-sizing:border-box}
+  html,body{height:100%;overflow:hidden}
   body{margin:0;background:var(--bg);color:var(--text);
        font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-  #app{max-width:560px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;
-       background:linear-gradient(#fbfbfc,#f1f1f4)}
+  /* full-screen app: header/ticker fixed top, message stream fills the
+     middle and scrolls, composer + nav fixed at the bottom */
+  #app{max-width:560px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;
+       position:relative;background:linear-gradient(#fbfbfc,#f1f1f4)}
+  #ticker,header,#composer,nav#bottom-nav{flex:none}
   /* ---- top bar: menu | avatar+name | phone+gift ---- */
   header{position:sticky;top:0;z-index:100;padding:14px 16px 6px;
          display:flex;align-items:flex-start;justify-content:space-between;
@@ -50,13 +54,13 @@
   #avatar-label{position:absolute;left:0;right:0;bottom:0;font-size:11px;color:#fff;
           background:rgba(0,0,0,.45);padding:2px 0;text-align:center}
   .msg.typing{opacity:.65;font-style:italic}
-  #name-tag{margin-top:6px;background:var(--card);border:1px solid var(--border);
-            border-radius:999px;padding:3px 18px;font-weight:700;font-size:17px;
-            box-shadow:var(--shadow);display:flex;gap:7px;align-items:center}
-  .dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
+  .dot{position:absolute;top:6px;right:6px;width:11px;height:11px;border-radius:50%;
+       background:var(--bad);border:2px solid #fff;z-index:2}
   .dot.on{background:var(--ok)}
-  /* ---- settings drawer (menu) ---- */
-  #settings{display:none;margin:8px 16px 0;padding:12px 14px;background:var(--card);
+  /* ---- settings drawer (menu): overlay, never pushes the stream ---- */
+  #settings{display:none;position:absolute;left:16px;right:16px;top:8px;z-index:200;
+            max-height:calc(100dvh - 16px);overflow-y:auto;
+            padding:12px 14px;background:var(--card);
             border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow)}
   #settings.open{display:block}
   #settings .row{display:flex;gap:8px;align-items:center}
@@ -74,8 +78,19 @@
   .menu-row label{flex:1;font-size:14px}
   #settings .panel{margin-top:10px}
   .err{color:var(--bad);font-size:13px;white-space:pre-wrap}
-  /* ---- main scroll area ---- */
-  main{flex:1;overflow-y:auto;padding:10px 16px 16px;display:flex;flex-direction:column;gap:12px}
+  /* ---- main message stream: fills remaining screen, scrolls ---- */
+  main{flex:1;min-height:0;overflow-y:auto;scroll-behavior:smooth;
+       -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+       scrollbar-width:none;-ms-overflow-style:none;
+       padding:10px 16px 16px;display:flex;flex-direction:column;gap:12px}
+  main::-webkit-scrollbar{display:none;width:0;height:0}
+  /* no visible scrollbar / activity bar anywhere in the app */
+  #settings,#content-body,pre{scrollbar-width:none;-ms-overflow-style:none}
+  #settings::-webkit-scrollbar,#content-body::-webkit-scrollbar,pre::-webkit-scrollbar{display:none;width:0;height:0}
+  #scroll-bottom{position:absolute;right:18px;bottom:150px;z-index:150;display:none;
+       border-radius:999px;padding:8px 14px;background:var(--accent);color:#fff;
+       border:none;box-shadow:var(--shadow);font-size:13px}
+  #scroll-bottom.show{display:block}
   .panel{background:var(--card);border:1px solid var(--border);border-radius:24px;
          box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-direction:column;gap:9px}
   .panel.hidden{display:none}
@@ -83,7 +98,7 @@
   #panel-chat{background:none;border:none;box-shadow:none;padding:0}
   #chat-log{display:flex;flex-direction:column;gap:10px}
   .msg{max-width:88%;padding:13px 17px;border-radius:26px;white-space:pre-wrap;
-       word-break:break-word;font-size:16px;line-height:1.55}
+       word-break:break-word;font-size:var(--msg-font,16px);line-height:1.55}
   .msg .who{font-size:11px;color:var(--muted);margin-bottom:3px}
   .msg.assistant,.msg.system{align-self:flex-start;background:var(--bubble-a);
        border-bottom-left-radius:10px}
@@ -144,8 +159,8 @@
         <circle cx="35" cy="55" r="4" fill="#f5c6b8" opacity=".8"/><circle cx="65" cy="55" r="4" fill="#f5c6b8" opacity=".8"/>
       </svg>
       <span id="avatar-label">摄像头已关 · 点击开</span>
+      <span id="conn-dot" class="dot" title="连接状态"></span>
     </button>
-    <div id="name-tag"><span id="conn-dot" class="dot" title="连接状态"></span>till</div>
   </div>
   <div class="pill">
     <button class="icon-btn" id="phone-btn" type="button" aria-label="语音面板" aria-pressed="true">
@@ -268,6 +283,8 @@
   </section>
 </main>
 
+<button id="scroll-bottom" type="button">↓ 回到底部</button>
+
 <div id="composer">
   <div id="composer-bar">
     <button class="round-btn" id="plus-btn" type="button" aria-label="更多面板">
@@ -361,7 +378,29 @@ function sendAction(action) {
 }
 
 // ---------- rendering authoritative state ----------
+// ---------- message stream scrolling ----------
+// The stream fills the screen between header and composer. New messages
+// auto-scroll to the bottom only when the reader is already near it (or
+// on first load); if they scrolled up to read history, don't yank them —
+// show a "back to bottom" button instead.
+let firstRender = true, lastChatLen = 0;
+function nearBottom(el) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+}
+function scrollToBottom(smooth) {
+  const desk = $("desk");
+  desk.scrollTo({top: desk.scrollHeight, behavior: smooth ? "smooth" : "auto"});
+  $("scroll-bottom").classList.remove("show");
+}
+$("desk").addEventListener("scroll", () => {
+  if (nearBottom($("desk"))) $("scroll-bottom").classList.remove("show");
+});
+$("scroll-bottom").addEventListener("click", () => scrollToBottom(true));
+
 function applyState(next) {
+  const desk = $("desk");
+  const wasNearBottom = firstRender || nearBottom(desk);
+  const prevChatLen = lastChatLen;
   state = next;
   for (const name of PANELS) {
     $("panel-" + name).classList.toggle("hidden", !state.panels[name]);
@@ -384,8 +423,6 @@ function applyState(next) {
     div.append(who, body);
     log.appendChild(div);
   }
-  const desk = $("desk");
-  desk.scrollTop = desk.scrollHeight;
   $("content-title").textContent = state.content.title || "（无标题）";
   $("content-body").textContent = state.content.body || "（无内容）";
   updateTicker();
@@ -394,8 +431,15 @@ function applyState(next) {
     typing.className = "msg assistant typing";
     typing.textContent = "till 思考中…";
     log.appendChild(typing);
-    desk.scrollTop = desk.scrollHeight;
   }
+  lastChatLen = state.chat.length;
+  if (wasNearBottom) {
+    requestAnimationFrame(() => scrollToBottom(!firstRender));
+  } else if (lastChatLen > prevChatLen) {
+    $("scroll-bottom").textContent = "↓ 新消息 · 回到底部";
+    $("scroll-bottom").classList.add("show");
+  }
+  firstRender = false;
   $("voice-state").textContent = state.voice.state + " · level " + state.voice.level.toFixed(2);
   $("level-bar").style.width = Math.round(state.voice.level * 100) + "%";
   $("cam-meta").textContent = (state.camera.on ? "on" : "off") + " · seq " + state.camera.seq;
@@ -464,6 +508,7 @@ function sendChat() {
   if (sendAction({type: "chat.send", role: $("chat-role").value, text: text})) {
     $("chat-input").value = "";
     syncComposer();
+    scrollToBottom(true);  // own message: always return to the bottom
   }
 }
 function syncComposer() {
@@ -630,7 +675,7 @@ function applyTheme(t) {
 applyTheme(localStorage.getItem("vc-theme") || "light");
 $("theme-sel").addEventListener("change", () => applyTheme($("theme-sel").value));
 function applyFont(px) {
-  document.querySelectorAll(".msg").forEach((m) => m.style.fontSize = px + "px");
+  document.documentElement.style.setProperty("--msg-font", px + "px");
   localStorage.setItem("vc-font", px);
   $("font-sel").value = String(px);
 }
