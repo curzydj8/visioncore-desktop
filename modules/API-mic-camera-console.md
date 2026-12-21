@@ -29,6 +29,22 @@ Actions: `chat.send {role,text}`, `content.set {title,body}`,
 state unchanged. Limits: 1 MiB WS frame (close 1009), 64 connections,
 read/idle/send timeouts — see modules/console/README.md.
 
+UI (2026-12-22 round 2): avatar area is a camera mini display
+(click toggles the camera; live MJPEG when on, avatar fallback when
+off), a one-line scrolling ticker above it shows content title/body
+(or the latest assistant reply), and the content panel lives inside
+the menu drawer (bottom-nav 内容 opens the drawer).
+
+AI reply (AMD): with `AMD_RADEON_API_KEY` (or `_2`) in the server
+environment, `chat.send {role:"user"}` is answered by the AMD Radeon
+API (`AMD_RADEON_BASE_URL`, model `VISIONCORE_AMD_MODEL`, default
+Qwen4-35B-A3B, thinking off) and broadcast as an assistant message;
+`VISIONCORE_AI_REPLY=0` disables. If the camera is on and the user
+asks to look （看/画面/摄像头/识别/理解/直播/屏幕）, the current frame
+is attached for vision understanding. Failures surface as a system
+message. `GET /health` reports `ai_provider` / `ai_model`. The key
+never reaches clients or state.
+
 Voice in the browser uses Web Speech API when present; the UI states
 plainly that Chrome-class browsers send mic audio to the vendor cloud.
 Absent API = button disabled, no fake recognition.
