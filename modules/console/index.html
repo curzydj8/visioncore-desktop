@@ -25,10 +25,27 @@
   .icon-btn[aria-pressed="true"]{color:var(--accent);background:none;border:none}
   .icon-btn[aria-pressed="false"]{opacity:.4}
   #identity{display:flex;flex-direction:column;align-items:center;margin-top:-4px}
-  #avatar{width:84px;height:84px;border-radius:50%;background:#f3e7dc;
-          border:3px solid #fff;box-shadow:var(--shadow);overflow:hidden}
+  /* one-line scrolling content ticker above the camera mini display */
+  #ticker{overflow:hidden;white-space:nowrap;margin:10px 16px 0;
+          background:var(--card);border:1px solid var(--border);border-radius:999px;
+          box-shadow:var(--shadow);padding:5px 0}
+  #ticker-inner{display:inline-block;padding-left:100%;white-space:nowrap;
+          font-size:13px;color:var(--muted);animation:ticker-scroll 18s linear infinite}
+  #ticker:hover #ticker-inner{animation-play-state:paused}
+  @keyframes ticker-scroll{from{transform:translateX(0)}to{transform:translateX(-100%)}}
+  @media (prefers-reduced-motion:reduce){#ticker-inner{animation:none;padding-left:12px}}
+  /* avatar area = camera mini display */
+  #avatar{width:128px;height:96px;border-radius:24px;background:#111;
+          border:3px solid #fff;box-shadow:var(--shadow);overflow:hidden;
+          position:relative;cursor:pointer;padding:0}
   #avatar svg{width:100%;height:100%;display:block}
-  #name-tag{margin-top:-16px;background:var(--card);border:1px solid var(--border);
+  #avatar-cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+  #avatar.live #avatar-cam{display:block}
+  #avatar.live #avatar-fallback{display:none}
+  #avatar-label{position:absolute;left:0;right:0;bottom:0;font-size:11px;color:#fff;
+          background:rgba(0,0,0,.45);padding:2px 0;text-align:center}
+  .msg.typing{opacity:.65;font-style:italic}
+  #name-tag{margin-top:6px;background:var(--card);border:1px solid var(--border);
             border-radius:999px;padding:3px 18px;font-weight:700;font-size:17px;
             box-shadow:var(--shadow);display:flex;gap:7px;align-items:center}
   .dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
@@ -99,6 +116,7 @@
 </head>
 <body>
 <div id="app">
+<div id="ticker" aria-label="内容滚动"><span id="ticker-inner">VisionCore 就绪</span></div>
 <header>
   <div class="pill">
     <button class="icon-btn" id="menu-btn" type="button" aria-label="菜单">
@@ -106,15 +124,17 @@
     </button>
   </div>
   <div id="identity">
-    <div id="avatar" aria-hidden="true">
-      <svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#f3e7dc"/>
+    <button id="avatar" type="button" aria-label="摄像头小窗（点击开关摄像头）">
+      <img id="avatar-cam" alt="摄像头缩小显示">
+      <svg id="avatar-fallback" viewBox="0 0 100 100"><rect width="100" height="100" fill="#f3e7dc"/>
         <path d="M50 12c20 0 32 15 33 38 1 22-6 38-16 38H33c-10 0-17-16-16-38 1-23 13-38 33-38z" fill="#e8d8c8"/>
         <ellipse cx="50" cy="48" rx="21" ry="20" fill="#fbeee2"/>
         <circle cx="42" cy="47" r="3" fill="#333"/><circle cx="58" cy="47" r="3" fill="#333"/>
         <path d="M45 57q5 4 10 0" stroke="#333" stroke-width="2.4" fill="none" stroke-linecap="round"/>
         <circle cx="35" cy="55" r="4" fill="#f5c6b8" opacity=".8"/><circle cx="65" cy="55" r="4" fill="#f5c6b8" opacity=".8"/>
       </svg>
-    </div>
+      <span id="avatar-label">摄像头已关 · 点击开</span>
+    </button>
     <div id="name-tag"><span id="conn-dot" class="dot" title="连接状态"></span>till</div>
   </div>
   <div class="pill">
@@ -141,13 +161,7 @@
       <option value="system">system</option>
     </select>
   </div>
-</section>
-
-<main id="desk">
-  <section class="panel" id="panel-chat">
-    <div id="chat-log" aria-live="polite"></div>
-  </section>
-
+  <div id="ai-meta" class="muted" style="margin-top:8px">AI：未知（连接后查 /health）</div>
   <section class="panel" id="panel-content">
     <div class="phead"><span>内容</span><span class="muted">多端同步</span></div>
     <div id="content-title">（无标题）</div>
@@ -155,6 +169,12 @@
     <input id="content-title-input" type="text" placeholder="新标题">
     <textarea id="content-body-input" rows="4" placeholder="新正文"></textarea>
     <button id="content-save" type="button">同步内容</button>
+  </section>
+</section>
+
+<main id="desk">
+  <section class="panel" id="panel-chat">
+    <div id="chat-log" aria-live="polite"></div>
   </section>
 
   <section class="panel" id="panel-camera">
@@ -188,7 +208,8 @@
   <section class="panel" id="panel-api">
     <div class="phead"><span>接口</span><span id="api-meta" class="muted">-</span></div>
     <div class="muted">GET /health · GET /state · POST /action · WS /ws?token=…<br>
-      GET /camera/frame · GET /camera/stream（无 provider 时 503）</div>
+      GET /camera/frame · GET /camera/stream（无 provider 时 503）<br>
+      chat.send(user) → AMD API 自动回复 assistant（服务端 env 接入）</div>
     <div class="row">
       <button id="health-btn" type="button">查 /health</button>
       <button id="state-btn" type="button">查 /state</button>
@@ -250,7 +271,7 @@ function connect() {
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
   ws = new WebSocket(proto + location.host + "/ws" + authQuery());
   setConn(false, "连接中…");
-  ws.onopen = () => { reconnectDelay = 1000; setConn(true, "已连接"); };
+  ws.onopen = () => { reconnectDelay = 1000; setConn(true, "已连接"); refreshAiMeta(); };
   ws.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
     if (msg.type === "snapshot") {
@@ -318,11 +339,41 @@ function applyState(next) {
   desk.scrollTop = desk.scrollHeight;
   $("content-title").textContent = state.content.title || "（无标题）";
   $("content-body").textContent = state.content.body || "（无内容）";
+  updateTicker();
+  if (state.voice.state === "speaking") {
+    const typing = document.createElement("div");
+    typing.className = "msg assistant typing";
+    typing.textContent = "till 思考中…";
+    log.appendChild(typing);
+    desk.scrollTop = desk.scrollHeight;
+  }
   $("voice-state").textContent = state.voice.state + " · level " + state.voice.level.toFixed(2);
   $("level-bar").style.width = Math.round(state.voice.level * 100) + "%";
   $("cam-meta").textContent = (state.camera.on ? "on" : "off") + " · seq " + state.camera.seq;
   $("state-out").textContent = JSON.stringify(state, null, 1);
   syncCameraFeed();
+}
+
+// ---------- one-line scrolling ticker (content / latest reply) ----------
+let tickerText = "";
+function updateTicker() {
+  const parts = [];
+  if (state.content.title) parts.push(state.content.title);
+  if (state.content.body) parts.push(state.content.body.replace(/\s+/g, " "));
+  if (!parts.length) {
+    const last = [...state.chat].reverse().find((m) => m.role === "assistant");
+    if (last) parts.push(last.text.replace(/\s+/g, " "));
+  }
+  const text = parts.join(" · ") || "VisionCore 就绪";
+  if (text !== tickerText) {
+    tickerText = text;
+    $("ticker-inner").textContent = text;
+    // restart the scroll so new content starts from the right edge
+    const inner = $("ticker-inner");
+    inner.style.animation = "none";
+    void inner.offsetWidth;
+    inner.style.animation = "";
+  }
 }
 
 // ---------- bottom nav panel toggles (synced via panel.toggle) ----------
@@ -337,18 +388,23 @@ for (const name of PANELS) {
   btn.dataset.panelBtn = name;
   btn.setAttribute("aria-pressed", "true");
   btn.setAttribute("aria-label", LABELS[name] + "面板开关");
-  btn.addEventListener("click", () => togglePanel(name));
+  btn.addEventListener("click", () => {
+    if (name === "content") $("settings").classList.add("open");
+    togglePanel(name);
+  });
   $("bottom-nav").appendChild(btn);
 }
 $("phone-btn").addEventListener("click", () => togglePanel("voice"));
 $("gift-btn").addEventListener("click", () => togglePanel("camera"));
 $("menu-btn").addEventListener("click", () => $("settings").classList.toggle("open"));
 $("plus-btn").addEventListener("click", () => {
-  for (const name of ["content", "camera", "api"]) {
+  for (const name of ["camera", "api"]) {
     if (state && !state.panels[name]) { togglePanel(name); return; }
   }
   $("settings").classList.toggle("open");
 });
+$("avatar").addEventListener("click", () =>
+  sendAction({type: "camera.toggle"}));
 
 // ---------- chat / content ----------
 function sendChat() {
@@ -374,9 +430,16 @@ $("content-save").addEventListener("click", () => {
 });
 
 // ---------- camera ----------
+function setCamSrc(url) {
+  for (const id of ["cam-img", "avatar-cam"]) {
+    if (url) $(id).src = url; else $(id).removeAttribute("src");
+  }
+  $("avatar").classList.toggle("live", !!url);
+  $("avatar-label").textContent = url ? "摄像头直播中 · 点击关" : "摄像头已关 · 点击开";
+}
 function stopCameraFeed() {
   clearInterval(camPollTimer); camPollTimer = null;
-  if (camMode !== "off") { $("cam-img").removeAttribute("src"); }
+  if (camMode !== "off") setCamSrc(null);
   camMode = "off";
 }
 function startPolling() {
@@ -384,10 +447,10 @@ function startPolling() {
   $("cam-status").textContent = "流不可用，降级为单帧轮询 /camera/frame";
   const tick = () => {
     const img = new Image();
-    img.onload = () => { $("cam-img").src = img.src; $("cam-status").textContent = "单帧轮询中"; };
+    img.onload = () => { setCamSrc(img.src); $("cam-status").textContent = "单帧轮询中"; };
     img.onerror = () => {
       clearInterval(camPollTimer); camPollTimer = null; camMode = "error";
-      $("cam-img").removeAttribute("src");
+      setCamSrc(null);
       $("cam-status").textContent = "摄像头不可用：/camera/frame 返回错误（无 provider 时为 503），不显示假图。点「重试画面」再试。";
     };
     const sep = authQuery() ? "&" : "?";
@@ -403,13 +466,15 @@ function startStream() {
   const img = $("cam-img");
   img.onload = () => { $("cam-status").textContent = "MJPEG 流播放中"; };
   img.onerror = () => { if (camWanted && camMode === "stream") startPolling(); };
-  img.src = "/camera/stream" + authQuery();
+  setCamSrc("/camera/stream" + authQuery());
 }
 function syncCameraFeed() {
-  camWanted = !!(state && state.camera.on && state.panels.camera);
+  // avatar mini display always shows the camera when it is on,
+  // even if the big camera panel is hidden
+  camWanted = !!(state && state.camera.on);
   if (!camWanted) {
     stopCameraFeed();
-    $("cam-status").textContent = state && state.camera.on ? "摄像头开（面板隐藏，停拉流）" : "摄像头已关";
+    $("cam-status").textContent = "摄像头已关";
   } else if (camMode === "off") {
     startStream();
   }
@@ -474,6 +539,18 @@ if (!window.speechSynthesis) {
     utter.onend = () => sendAction({type: "voice.state", state: "idle"});
     speechSynthesis.speak(utter);
   });
+}
+
+async function refreshAiMeta() {
+  try {
+    const res = await fetch("/health");
+    const body = await res.json();
+    $("ai-meta").textContent = body.ai_provider
+      ? "AI：AMD " + (body.ai_model || "") + " 已接入，发消息自动回复；开摄像头问「看画面」可理解画面"
+      : "AI：未接入（服务端无 AMD key），消息只同步不回复";
+  } catch (e) {
+    $("ai-meta").textContent = "AI：/health 查询失败";
+  }
 }
 
 // ---------- api panel ----------
