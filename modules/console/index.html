@@ -5,159 +5,233 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VisionCore Console</title>
 <style>
-  :root{--bg:#0f141b;--panel:#1a222d;--panel2:#222d3a;--text:#e8eef5;--muted:#93a4b5;
-        --accent:#4da3ff;--ok:#3ecf8e;--bad:#ff6b6b;--border:#33415463}
+  :root{--bg:#f4f4f6;--card:#ffffff;--bubble-a:#ececf0;--bubble-u:#dcecfb;
+        --text:#1c1c22;--muted:#8a8a94;--accent:#2f7fe0;--ok:#34c759;--bad:#ff3b30;
+        --border:#e3e3e8;--shadow:0 2px 14px rgba(20,20,40,.08)}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);
        font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-  header{position:sticky;top:0;z-index:1000;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
-         padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--border)}
-  header .brand{font-weight:700;margin-right:4px}
-  .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);display:inline-block}
+  #app{max-width:560px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;
+       background:linear-gradient(#fbfbfc,#f1f1f4)}
+  /* ---- top bar: menu | avatar+name | phone+gift ---- */
+  header{position:sticky;top:0;z-index:100;padding:14px 16px 6px;
+         display:flex;align-items:flex-start;justify-content:space-between;
+         background:linear-gradient(rgba(251,251,252,.96),rgba(251,251,252,.75));backdrop-filter:blur(8px)}
+  .pill{background:var(--card);border:1px solid var(--border);border-radius:999px;
+        box-shadow:var(--shadow);display:flex;align-items:center}
+  .icon-btn{width:52px;height:52px;border:none;background:none;cursor:pointer;
+            display:flex;align-items:center;justify-content:center;color:var(--text)}
+  .icon-btn svg{width:24px;height:24px}
+  .icon-btn[aria-pressed="true"]{color:var(--accent);background:none;border:none}
+  .icon-btn[aria-pressed="false"]{opacity:.4}
+  #identity{display:flex;flex-direction:column;align-items:center;margin-top:-4px}
+  #avatar{width:84px;height:84px;border-radius:50%;background:#f3e7dc;
+          border:3px solid #fff;box-shadow:var(--shadow);overflow:hidden}
+  #avatar svg{width:100%;height:100%;display:block}
+  #name-tag{margin-top:-16px;background:var(--card);border:1px solid var(--border);
+            border-radius:999px;padding:3px 18px;font-weight:700;font-size:17px;
+            box-shadow:var(--shadow);display:flex;gap:7px;align-items:center}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
   .dot.on{background:var(--ok)}
-  button{background:var(--panel2);color:var(--text);border:1px solid var(--border);
-         border-radius:8px;padding:6px 10px;cursor:pointer;font-size:14px}
+  /* ---- settings drawer (menu) ---- */
+  #settings{display:none;margin:8px 16px 0;padding:12px 14px;background:var(--card);
+            border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow)}
+  #settings.open{display:block}
+  #settings .row{display:flex;gap:8px;align-items:center}
+  #token{flex:1;min-width:0;border:1px solid var(--border);border-radius:999px;
+         padding:9px 14px;font-size:14px;background:#f7f7f9;color:var(--text)}
+  button{border:1px solid var(--border);background:var(--card);color:var(--text);
+         border-radius:999px;padding:8px 14px;cursor:pointer;font-size:14px}
   button:hover{border-color:var(--accent)}
-  button[aria-pressed="true"]{background:var(--accent);color:#06121f;font-weight:600}
+  button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
   button:disabled{opacity:.45;cursor:not-allowed}
-  input,select,textarea{background:#0d1218;color:var(--text);border:1px solid var(--border);
-         border-radius:8px;padding:7px 9px;font-size:14px}
-  #token{width:150px}
-  #desk{position:relative;min-height:calc(100vh - 53px)}
-  .panel{position:absolute;width:360px;max-width:94vw;background:var(--panel);
-         border:1px solid var(--border);border-radius:12px;box-shadow:0 10px 30px #0008;
-         display:flex;flex-direction:column;overflow:hidden}
-  .panel.hidden{display:none}
-  .phead{padding:9px 12px;background:var(--panel2);cursor:grab;user-select:none;
-         touch-action:none;display:flex;justify-content:space-between;align-items:center;font-weight:600}
-  .phead:active{cursor:grabbing}
-  .pbody{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-height:0}
-  #panel-chat{left:16px;top:16px;height:480px}
-  #panel-content{left:392px;top:16px;height:480px}
-  #panel-camera{left:768px;top:16px}
-  #panel-voice{left:16px;top:512px}
-  #panel-api{left:392px;top:512px}
-  #chat-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:120px}
-  .msg{padding:7px 10px;border-radius:10px;background:#0d1218;white-space:pre-wrap;word-break:break-word}
-  .msg .who{font-size:12px;color:var(--muted);margin-bottom:2px}
-  .msg.assistant{border-left:3px solid var(--accent)}
-  .msg.system{border-left:3px solid var(--muted);color:var(--muted)}
-  .row{display:flex;gap:6px}.row>*{min-width:0}
-  .grow{flex:1}
-  #content-title{font-size:18px;font-weight:700;word-break:break-word}
-  #content-body{white-space:pre-wrap;word-break:break-word;overflow-y:auto;max-height:220px}
-  #cam-img{width:100%;min-height:180px;background:#000;border-radius:8px;object-fit:contain}
   .muted{color:var(--muted);font-size:13px}
   .err{color:var(--bad);font-size:13px;white-space:pre-wrap}
-  #level-wrap{height:14px;background:#0d1218;border-radius:7px;overflow:hidden}
+  /* ---- main scroll area ---- */
+  main{flex:1;overflow-y:auto;padding:10px 16px 16px;display:flex;flex-direction:column;gap:12px}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:24px;
+         box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-direction:column;gap:9px}
+  .panel.hidden{display:none}
+  .phead{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:15px}
+  #panel-chat{background:none;border:none;box-shadow:none;padding:0}
+  #chat-log{display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:88%;padding:13px 17px;border-radius:26px;white-space:pre-wrap;
+       word-break:break-word;font-size:16px;line-height:1.55}
+  .msg .who{font-size:11px;color:var(--muted);margin-bottom:3px}
+  .msg.assistant,.msg.system{align-self:flex-start;background:var(--bubble-a);
+       border-bottom-left-radius:10px}
+  .msg.user{align-self:flex-end;background:var(--bubble-u);border-bottom-right-radius:10px}
+  .row{display:flex;gap:8px;align-items:center}.row>*{min-width:0}
+  .grow{flex:1}
+  select,textarea,input[type="text"]{border:1px solid var(--border);border-radius:14px;
+       padding:8px 11px;font-size:14px;background:#f7f7f9;color:var(--text)}
+  #content-title{font-size:18px;font-weight:700;word-break:break-word}
+  #content-body{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto}
+  #cam-img{width:100%;min-height:180px;background:#111;border-radius:18px;object-fit:contain}
+  #level-wrap{height:12px;background:#eeeef2;border-radius:6px;overflow:hidden}
   #level-bar{height:100%;width:0%;background:var(--ok);transition:width .15s}
-  pre{margin:0;background:#0d1218;border-radius:8px;padding:8px;overflow:auto;
+  pre{margin:0;background:#f7f7f9;border-radius:14px;padding:10px;overflow:auto;
       max-height:200px;font-size:12px;white-space:pre-wrap;word-break:break-all}
-  @media (max-width:760px){
-    #desk{display:flex;flex-direction:column;gap:10px;padding:10px;min-height:0}
-    .panel{position:static;width:100%;max-width:100%}
-    #panel-chat,#panel-content{height:auto}
-    #chat-log{max-height:300px}
-    .phead{cursor:default}
-    #token{width:110px}
-  }
+  /* ---- bottom input ---- */
+  #composer{padding:8px 16px 4px}
+  #composer-bar{display:flex;align-items:center;gap:4px;background:var(--card);
+       border:1px solid var(--border);border-radius:999px;box-shadow:var(--shadow);
+       padding:5px 8px}
+  #chat-input{flex:1;min-width:0;border:none;background:none;font-size:17px;
+       padding:10px 6px;color:var(--text);outline:none}
+  #chat-input::placeholder{color:var(--muted)}
+  .round-btn{width:44px;height:44px;border:none;background:none;cursor:pointer;flex:none;
+       display:flex;align-items:center;justify-content:center;color:var(--text);border-radius:50%}
+  .round-btn svg{width:25px;height:25px}
+  .round-btn.rec{color:var(--bad)}
+  #chat-err{padding:2px 20px 0}
+  /* ---- bottom nav ---- */
+  nav#bottom-nav{display:flex;justify-content:space-around;padding:8px 10px
+       calc(10px + env(safe-area-inset-bottom))}
+  nav#bottom-nav button{border:none;background:none;width:56px;height:46px;cursor:pointer;
+       display:flex;flex-direction:column;align-items:center;justify-content:center;
+       gap:1px;color:var(--muted);border-radius:16px;padding:0}
+  nav#bottom-nav button svg{width:25px;height:25px}
+  nav#bottom-nav button span{font-size:10px}
+  nav#bottom-nav button[aria-pressed="true"]{color:var(--text);background:none}
+  nav#bottom-nav button[aria-pressed="false"]{opacity:.45}
 </style>
 </head>
 <body>
+<div id="app">
 <header>
-  <span class="brand">VisionCore Console</span>
-  <span id="conn-dot" class="dot" title="连接状态"></span>
-  <span id="conn-text" class="muted">未连接</span>
-  <nav id="panel-buttons" aria-label="面板开关"></nav>
-  <span class="grow"></span>
-  <input id="token" type="password" placeholder="token（无鉴权可空）" autocomplete="off">
-  <button id="connect-btn" type="button">连接</button>
+  <div class="pill">
+    <button class="icon-btn" id="menu-btn" type="button" aria-label="菜单">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 16h16"/></svg>
+    </button>
+  </div>
+  <div id="identity">
+    <div id="avatar" aria-hidden="true">
+      <svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#f3e7dc"/>
+        <path d="M50 12c20 0 32 15 33 38 1 22-6 38-16 38H33c-10 0-17-16-16-38 1-23 13-38 33-38z" fill="#e8d8c8"/>
+        <ellipse cx="50" cy="48" rx="21" ry="20" fill="#fbeee2"/>
+        <circle cx="42" cy="47" r="3" fill="#333"/><circle cx="58" cy="47" r="3" fill="#333"/>
+        <path d="M45 57q5 4 10 0" stroke="#333" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+        <circle cx="35" cy="55" r="4" fill="#f5c6b8" opacity=".8"/><circle cx="65" cy="55" r="4" fill="#f5c6b8" opacity=".8"/>
+      </svg>
+    </div>
+    <div id="name-tag"><span id="conn-dot" class="dot" title="连接状态"></span>till</div>
+  </div>
+  <div class="pill">
+    <button class="icon-btn" id="phone-btn" type="button" aria-label="语音面板" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button class="icon-btn" id="gift-btn" type="button" aria-label="摄像头面板" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.5"/><path d="M8 7l1.5-2.5h5L16 7"/></svg>
+    </button>
+  </div>
 </header>
+
+<section id="settings">
+  <div class="row">
+    <input id="token" type="password" placeholder="token（无鉴权可空）" autocomplete="off">
+    <button id="connect-btn" type="button">连接</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <span id="conn-text" class="muted">未连接</span>
+    <span class="grow"></span>
+    <select id="chat-role" aria-label="角色">
+      <option value="user">user</option>
+      <option value="assistant">assistant</option>
+      <option value="system">system</option>
+    </select>
+  </div>
+</section>
 
 <main id="desk">
   <section class="panel" id="panel-chat">
-    <div class="phead"><span>对话 chat</span><span class="muted">可拖动</span></div>
-    <div class="pbody">
-      <div id="chat-log" aria-live="polite"></div>
-      <div class="row">
-        <select id="chat-role" aria-label="角色">
-          <option value="user">user</option>
-          <option value="assistant">assistant</option>
-          <option value="system">system</option>
-        </select>
-        <input id="chat-input" class="grow" placeholder="输入消息，Enter 发送">
-        <button id="chat-send" type="button">发送</button>
-      </div>
-      <div id="chat-err" class="err"></div>
-    </div>
+    <div id="chat-log" aria-live="polite"></div>
   </section>
 
   <section class="panel" id="panel-content">
-    <div class="phead"><span>内容 content</span><span class="muted">可拖动</span></div>
-    <div class="pbody">
-      <div id="content-title">（无标题）</div>
-      <div id="content-body" class="muted">（无内容）</div>
-      <input id="content-title-input" placeholder="新标题">
-      <textarea id="content-body-input" rows="4" placeholder="新正文"></textarea>
-      <button id="content-save" type="button">同步内容 content.set</button>
-    </div>
+    <div class="phead"><span>内容</span><span class="muted">多端同步</span></div>
+    <div id="content-title">（无标题）</div>
+    <div id="content-body" class="muted">（无内容）</div>
+    <input id="content-title-input" type="text" placeholder="新标题">
+    <textarea id="content-body-input" rows="4" placeholder="新正文"></textarea>
+    <button id="content-save" type="button">同步内容</button>
   </section>
 
   <section class="panel" id="panel-camera">
-    <div class="phead"><span>摄像头 camera</span><span id="cam-meta" class="muted">off · seq 0</span></div>
-    <div class="pbody">
-      <img id="cam-img" alt="摄像头预览（无画面时不显示假图）">
-      <div id="cam-status" class="muted">摄像头已关</div>
-      <div class="row">
-        <button id="cam-toggle" type="button">开关摄像头 camera.toggle</button>
-        <button id="cam-retry" type="button">重试画面</button>
-      </div>
+    <div class="phead"><span>摄像头</span><span id="cam-meta" class="muted">off · seq 0</span></div>
+    <img id="cam-img" alt="摄像头预览（无画面时不显示假图）">
+    <div id="cam-status" class="muted">摄像头已关</div>
+    <div class="row">
+      <button id="cam-toggle" type="button">开关摄像头</button>
+      <button id="cam-retry" type="button">重试画面</button>
     </div>
   </section>
 
   <section class="panel" id="panel-voice">
-    <div class="phead"><span>语音 voice</span><span id="voice-state" class="muted">idle</span></div>
-    <div class="pbody">
-      <div id="level-wrap"><div id="level-bar"></div></div>
-      <div class="row">
-        <button type="button" data-voice="listening">listening</button>
-        <button type="button" data-voice="speaking">speaking</button>
-        <button type="button" data-voice="idle">idle</button>
-      </div>
-      <label class="muted">手动电平（外部注入/测试用，非真实拾音）
-        <input id="level-input" type="range" min="0" max="100" value="0" class="grow">
-      </label>
-      <div class="row">
-        <button id="mic-btn" type="button">开始语音识别</button>
-        <button id="speak-btn" type="button">朗读最后一条 assistant</button>
-      </div>
-      <div id="voice-note" class="muted"></div>
+    <div class="phead"><span>语音</span><span id="voice-state" class="muted">idle</span></div>
+    <div id="level-wrap"><div id="level-bar"></div></div>
+    <div class="row">
+      <button type="button" data-voice="listening">listening</button>
+      <button type="button" data-voice="speaking">speaking</button>
+      <button type="button" data-voice="idle">idle</button>
     </div>
+    <label class="muted">手动电平（外部注入/测试用，非真实拾音）
+      <input id="level-input" type="range" min="0" max="100" value="0" class="grow">
+    </label>
+    <div class="row">
+      <button id="mic-btn" type="button">开始语音识别</button>
+      <button id="speak-btn" type="button">朗读最后一条 assistant</button>
+    </div>
+    <div id="voice-note" class="muted"></div>
   </section>
 
   <section class="panel" id="panel-api">
-    <div class="phead"><span>接口 api</span><span id="api-meta" class="muted">-</span></div>
-    <div class="pbody">
-      <div class="muted">GET /health · GET /state · POST /action · WS /ws?token=…<br>
-        GET /camera/frame · GET /camera/stream（无 provider 时 503）</div>
-      <div class="row">
-        <button id="health-btn" type="button">查 /health</button>
-        <button id="state-btn" type="button">查 /state</button>
-      </div>
-      <pre id="api-out">（暂无）</pre>
-      <div class="muted">当前权威状态（多端同步）：</div>
-      <pre id="state-out">（未连接）</pre>
+    <div class="phead"><span>接口</span><span id="api-meta" class="muted">-</span></div>
+    <div class="muted">GET /health · GET /state · POST /action · WS /ws?token=…<br>
+      GET /camera/frame · GET /camera/stream（无 provider 时 503）</div>
+    <div class="row">
+      <button id="health-btn" type="button">查 /health</button>
+      <button id="state-btn" type="button">查 /state</button>
     </div>
+    <pre id="api-out">（暂无）</pre>
+    <div class="muted">当前权威状态（多端同步）：</div>
+    <pre id="state-out">（未连接）</pre>
   </section>
 </main>
+
+<div id="composer">
+  <div id="composer-bar">
+    <button class="round-btn" id="plus-btn" type="button" aria-label="更多面板">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <input id="chat-input" placeholder="消息" autocomplete="off">
+    <button class="round-btn" id="composer-mic" type="button" aria-label="语音输入">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button class="round-btn" id="chat-send" type="button" aria-label="发送" style="display:none">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l7 8h-4v8h-6v-8H5z" transform="rotate(90 12 12)"/></svg>
+    </button>
+  </div>
+  <div id="chat-err" class="err"></div>
+</div>
+
+<nav id="bottom-nav" aria-label="面板开关"></nav>
+</div>
 
 <script>
 "use strict";
 const PANELS = ["chat", "content", "camera", "voice", "api"];
 const LABELS = {chat: "对话", content: "内容", camera: "摄像头", voice: "语音", api: "接口"};
+const NAV_ICONS = {
+  chat: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.7 1.5 5.1 3.8 6.6L5 22l4-2c.9.3 1.9.4 3 .4 5.5 0 10-3.9 10-8.7S17.5 3 12 3z"/></svg>',
+  content: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.5"/><path d="M8 7l1.5-2.5h5L16 7"/></svg>',
+  voice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>',
+  api: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>'
+};
 let ws = null, clientId = null, lastSeq = -1, state = null;
 let reconnectTimer = null, reconnectDelay = 1000, wantConnected = false;
-let camMode = "off";          // off | stream | poll | error
+let camMode = "off";
 let camPollTimer = null, camWanted = false;
 const $ = (id) => document.getElementById(id);
 
@@ -182,14 +256,12 @@ function connect() {
     if (msg.type === "snapshot") {
       clientId = msg.client_id;
       $("api-meta").textContent = "client " + clientId;
-      if (typeof msg.seq === "number" && msg.seq < lastSeq) return; // newer action already applied
+      if (typeof msg.seq === "number" && msg.seq < lastSeq) return;
       lastSeq = msg.seq;
       applyState(msg.state);
     } else if (msg.type === "action") {
-      if (typeof msg.seq === "number" && msg.seq <= lastSeq) return; // stale
+      if (typeof msg.seq === "number" && msg.seq <= lastSeq) return;
       if (typeof msg.seq === "number") lastSeq = msg.seq;
-      // origin === clientId means our own echo: render authoritative state,
-      // never re-send (anti-echo). Other origins render the same way.
       applyState(msg.state);
     } else if (msg.type === "error") {
       $("chat-err").textContent = "服务端拒绝: " + msg.error;
@@ -214,7 +286,7 @@ function sendAction(action) {
     return false;
   }
   $("chat-err").textContent = "";
-  ws.send(JSON.stringify(action));   // no optimistic update; server broadcasts back
+  ws.send(JSON.stringify(action));
   return true;
 }
 
@@ -226,6 +298,8 @@ function applyState(next) {
     const btn = document.querySelector('[data-panel-btn="' + name + '"]');
     if (btn) btn.setAttribute("aria-pressed", String(!!state.panels[name]));
   }
+  $("phone-btn").setAttribute("aria-pressed", String(!!state.panels.voice));
+  $("gift-btn").setAttribute("aria-pressed", String(!!state.panels.camera));
   const log = $("chat-log");
   log.textContent = "";
   for (const m of state.chat) {
@@ -233,13 +307,15 @@ function applyState(next) {
     div.className = "msg " + m.role;
     const who = document.createElement("div");
     who.className = "who";
-    who.textContent = m.role + " · " + new Date(m.ts * 1000).toLocaleTimeString();
+    who.textContent = (m.role === "user" ? "我" : m.role) + " · " +
+      new Date(m.ts * 1000).toLocaleTimeString();
     const body = document.createElement("div");
     body.textContent = m.text;
     div.append(who, body);
     log.appendChild(div);
   }
-  log.scrollTop = log.scrollHeight;
+  const desk = $("desk");
+  desk.scrollTop = desk.scrollHeight;
   $("content-title").textContent = state.content.title || "（无标题）";
   $("content-body").textContent = state.content.body || "（无内容）";
   $("voice-state").textContent = state.voice.state + " · level " + state.voice.level.toFixed(2);
@@ -249,44 +325,30 @@ function applyState(next) {
   syncCameraFeed();
 }
 
-// ---------- top bar panel toggles (synced via panel.toggle) ----------
+// ---------- bottom nav panel toggles (synced via panel.toggle) ----------
+function togglePanel(name) {
+  const visible = state ? !state.panels[name] : false;
+  sendAction({type: "panel.toggle", panel: name, visible: visible});
+}
 for (const name of PANELS) {
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.textContent = LABELS[name];
+  btn.innerHTML = NAV_ICONS[name] + "<span>" + LABELS[name] + "</span>";
   btn.dataset.panelBtn = name;
   btn.setAttribute("aria-pressed", "true");
-  btn.addEventListener("click", () => {
-    const visible = state ? !state.panels[name] : false;
-    sendAction({type: "panel.toggle", panel: name, visible: visible});
-  });
-  $("panel-buttons").appendChild(btn);
+  btn.setAttribute("aria-label", LABELS[name] + "面板开关");
+  btn.addEventListener("click", () => togglePanel(name));
+  $("bottom-nav").appendChild(btn);
 }
-
-// ---------- dragging (position is local to this device; visibility syncs) ----------
-let zTop = 10;
-for (const name of PANELS) {
-  const panel = $("panel-" + name);
-  const head = panel.querySelector(".phead");
-  panel.addEventListener("pointerdown", () => { panel.style.zIndex = ++zTop; });
-  head.addEventListener("pointerdown", (ev) => {
-    if (window.innerWidth <= 760) return;           // stacked layout on mobile
-    const rect = panel.getBoundingClientRect();
-    const dx = ev.clientX - rect.left, dy = ev.clientY - rect.top;
-    panel.style.left = rect.left + "px";
-    panel.style.top = (rect.top + window.scrollY) + "px";
-    function move(e) {
-      panel.style.left = Math.max(0, e.clientX - dx) + "px";
-      panel.style.top = Math.max(0, e.clientY - dy + window.scrollY) + "px";
-    }
-    function up() {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  });
-}
+$("phone-btn").addEventListener("click", () => togglePanel("voice"));
+$("gift-btn").addEventListener("click", () => togglePanel("camera"));
+$("menu-btn").addEventListener("click", () => $("settings").classList.toggle("open"));
+$("plus-btn").addEventListener("click", () => {
+  for (const name of ["content", "camera", "api"]) {
+    if (state && !state.panels[name]) { togglePanel(name); return; }
+  }
+  $("settings").classList.toggle("open");
+});
 
 // ---------- chat / content ----------
 function sendChat() {
@@ -294,9 +356,16 @@ function sendChat() {
   if (!text) return;
   if (sendAction({type: "chat.send", role: $("chat-role").value, text: text})) {
     $("chat-input").value = "";
+    syncComposer();
   }
 }
+function syncComposer() {
+  const has = $("chat-input").value.trim().length > 0;
+  $("chat-send").style.display = has ? "flex" : "none";
+  $("composer-mic").style.display = has ? "none" : "flex";
+}
 $("chat-send").addEventListener("click", sendChat);
+$("chat-input").addEventListener("input", syncComposer);
 $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
 $("content-save").addEventListener("click", () => {
   sendAction({type: "content.set",
@@ -304,7 +373,7 @@ $("content-save").addEventListener("click", () => {
               body: $("content-body-input").value});
 });
 
-// ---------- camera: MJPEG stream, degrade to single-frame polling ----------
+// ---------- camera ----------
 function stopCameraFeed() {
   clearInterval(camPollTimer); camPollTimer = null;
   if (camMode !== "off") { $("cam-img").removeAttribute("src"); }
@@ -348,7 +417,7 @@ function syncCameraFeed() {
 $("cam-toggle").addEventListener("click", () => sendAction({type: "camera.toggle"}));
 $("cam-retry").addEventListener("click", () => { if (camWanted) startStream(); });
 
-// ---------- voice: state sync + optional Web Speech (honest degradation) ----------
+// ---------- voice ----------
 for (const btn of document.querySelectorAll("[data-voice]")) {
   btn.addEventListener("click", () =>
     sendAction({type: "voice.state", state: btn.dataset.voice,
@@ -361,17 +430,19 @@ $("level-input").addEventListener("change", () => {
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (!Recognition) {
   $("mic-btn").disabled = true;
+  $("composer-mic").disabled = true;
   $("voice-note").textContent = "本浏览器不支持 Web Speech API（SpeechRecognition 不存在），语音识别不可用；上方状态按钮仍可同步 voice 状态。";
 } else {
   $("voice-note").textContent = "Web Speech API 可用。注意：SpeechRecognition 在 Chrome 等浏览器会把麦克风音频发送到浏览器厂商的云端服务器识别，音频会离开本机，不是本地识别；介意请勿使用。识别结果会作为 chat.send 同步到所有端。";
   let recog = null;
-  $("mic-btn").addEventListener("click", () => {
+  function toggleRecog() {
     if (recog) { recog.stop(); return; }
     recog = new Recognition();
     recog.lang = "zh-CN";
     recog.interimResults = false;
     recog.onstart = () => {
       $("mic-btn").textContent = "停止识别";
+      $("composer-mic").classList.add("rec");
       sendAction({type: "voice.state", state: "listening"});
     };
     recog.onresult = (e) => {
@@ -382,10 +453,13 @@ if (!Recognition) {
     recog.onend = () => {
       recog = null;
       $("mic-btn").textContent = "开始语音识别";
+      $("composer-mic").classList.remove("rec");
       sendAction({type: "voice.state", state: "idle"});
     };
     recog.start();
-  });
+  }
+  $("mic-btn").addEventListener("click", toggleRecog);
+  $("composer-mic").addEventListener("click", toggleRecog);
 }
 if (!window.speechSynthesis) {
   $("speak-btn").disabled = true;
@@ -414,7 +488,7 @@ async function apiGet(path) {
 $("health-btn").addEventListener("click", () => apiGet("/health"));
 $("state-btn").addEventListener("click", () => apiGet("/state"));
 
-connect();  // auto-connect; with auth on and no token saved, fill token and press 连接
+connect();
 </script>
 </body>
 </html>
