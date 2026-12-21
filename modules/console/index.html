@@ -488,7 +488,17 @@ async function apiGet(path) {
 $("health-btn").addEventListener("click", () => apiGet("/health"));
 $("state-btn").addEventListener("click", () => apiGet("/state"));
 
-connect();
+// Desktop shell (Electron) passes the console token via preload so the
+// user does not paste it by hand; plain browsers just connect as before.
+(async () => {
+  try {
+    if (window.visioncoreShell && window.visioncoreShell.config) {
+      const cfg = await window.visioncoreShell.config();
+      if (cfg && cfg.token && !token()) $("token").value = cfg.token;
+    }
+  } catch (e) { /* no shell config: manual token entry still works */ }
+  connect();
+})();
 </script>
 </body>
 </html>
