@@ -27,3 +27,16 @@ evaluation, screenpipe design-only since its 2026 license change).
 - `rapid-ocr/` — RapidOCR preferred, tesseract fallback, backend labelled. Tests 7/7, ai real-desktop verified.
 - `win-agent/` v0.2.0 — scoped window query, ref+expect act, input-state. Tests 46/46, guest verified (see REAL-VALIDATION-20261221.md).
 - `review-20261221-p0.md` — AMD-lane review P0x4/P1x14; P0s fixed same round.
+
+## mic / camera / console round 2026-12-22 (local only, ai off)
+- `mic/` — capture (arecord/pw-record/mock) + EnergyVAD (>1s pause cuts)
+  + whisper.cpp transcription interface. Default no save. Tests 34/34.
+- `camera/` — V4L2 ffmpeg/mock/OpenCV-optional frames, snapshot, MJPEG.
+  Default off. Tests 27/27.
+- `console/` — multi-device sync floating-window UI (chat/content/
+  camera/voice/api panels, toggleable) + stdlib HTTP/WebSocket server,
+  token auth, camera gated by toggle. Tests 40/40.
+- `API-mic-camera-console.md` — API contract summary.
+- `review-20261222-mic-camera-console.md` — AMD-lane review P0x0/P1x16;
+  P1s fixed same round (fake-success, camera-off gate, DoS bounds, Origin).
+- NOT verified: real mic/camera hardware, real browser, real multi-device.
