@@ -1,0 +1,2 @@
+// VisionCore Android shell. Build: ./gradlew assembleDebug (needs Android SDK).
+plugins { id 'com.android.application' version '8.5.2' apply false }
