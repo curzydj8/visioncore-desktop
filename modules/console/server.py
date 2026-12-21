@@ -262,12 +262,14 @@ def make_initial_state() -> dict[str, Any]:
     return {
         "chat": [],
         "content": {"title": "", "body": ""},
+        # Default view is the full-screen message stream only; camera /
+        # voice / api panels open on demand from the bottom nav.
         "panels": {
             "chat": True,
             "content": True,
-            "camera": True,
-            "voice": True,
-            "api": True,
+            "camera": False,
+            "voice": False,
+            "api": False,
         },
         "voice": {"state": "idle", "level": 0.0},
         "camera": {"on": False, "seq": 0},
