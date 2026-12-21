@@ -30,6 +30,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 
+try:
+    import executor as _executor
+except Exception:  # pragma: no cover - executor is optional wiring
+    _executor = None
+
 MAX_HTTP_BODY = 1024 * 1024
 MAX_WS_MESSAGE = 1024 * 1024
 MAX_CHAT_MESSAGES = 200
@@ -81,6 +86,30 @@ class AmdChatResponder:
             base_url=os.environ.get("AMD_RADEON_BASE_URL", AMD_DEFAULT_BASE_URL),
             model=os.environ.get("VISIONCORE_AMD_MODEL", AMD_DEFAULT_MODEL),
         )
+
+    def plan(self, instruction):
+        """Ask the model for a restricted action plan (raw text)."""
+        if _executor is None:
+            raise RuntimeError("executor module unavailable")
+        payload = json.dumps({
+            "model": self.model,
+            "messages": [{"role": "system", "content": _executor.PLANNER_SYSTEM},
+                         {"role": "user", "content": instruction}],
+            "max_tokens": 800,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + "/chat/completions", data=payload,
+            headers={"Authorization": "Bearer " + self._api_key,
+                     "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as resp:
+                body = json.load(resp)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"AMD API HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"AMD API unreachable: {exc}") from exc
+        return body["choices"][0]["message"]["content"]
 
     def __call__(self, history, frame=None):
         """history: [{role, text}]; frame: (bytes, content_type) or None."""
@@ -448,6 +477,7 @@ class _ConsoleHTTPServer(ThreadingHTTPServer):
         frame_provider: Any,
         index_path: str,
         ai_responder: Any = None,
+        win_client: Any = None,
         max_connections: int = MAX_CONNECTIONS,
         http_read_timeout_s: float = HTTP_READ_TIMEOUT_S,
         ws_read_timeout_s: float = WS_READ_TIMEOUT_S,
@@ -459,6 +489,7 @@ class _ConsoleHTTPServer(ThreadingHTTPServer):
         self.frame_provider = frame_provider
         self.index_path = index_path
         self.ai_responder = ai_responder
+        self.win_client = win_client
         self._ai_lock = threading.Lock()
         self.max_connections = int(max_connections)
         self.http_read_timeout_s = float(http_read_timeout_s)
@@ -552,6 +583,21 @@ class _ConsoleHTTPServer(ThreadingHTTPServer):
                         frame = result
                 self.broadcast(self.store.apply(
                     {"type": "voice.state", "state": "speaking"}, "ai"))
+                if (_executor is not None and self.win_client is not None
+                        and _executor.is_execution_instruction(text)):
+                    def report(msg):
+                        self.broadcast(self.store.apply(
+                            {"type": "chat.send", "role": "assistant",
+                             "text": msg}, "ai"))
+                    try:
+                        _executor.Executor(
+                            self.ai_responder.plan, self.win_client,
+                            report).run(text)
+                    except Exception as exc:
+                        report(f"❌ 执行失败：{exc}")
+                    self.broadcast(self.store.apply(
+                        {"type": "voice.state", "state": "idle"}, "ai"))
+                    return
                 try:
                     history = self.store.snapshot()["chat"]
                     reply = self.ai_responder(history, frame)
@@ -733,6 +779,7 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
                     "camera_provider": self.server.frame_provider is not None,
                     "ai_provider": self.server.ai_responder is not None,
                     "ai_model": getattr(self.server.ai_responder, "model", None),
+                    "executor": self.server.win_client is not None,
                 },
             )
             return
@@ -1152,6 +1199,7 @@ def make_server(
     frame_provider: Any = None,
     index_path: str | None = None,
     ai_responder: Any = None,
+    win_client: Any = None,
     max_connections: int = MAX_CONNECTIONS,
     http_read_timeout_s: float = HTTP_READ_TIMEOUT_S,
     ws_read_timeout_s: float = WS_READ_TIMEOUT_S,
@@ -1169,6 +1217,7 @@ def make_server(
         frame_provider=frame_provider,
         index_path=resolved_index,
         ai_responder=ai_responder,
+        win_client=win_client,
         max_connections=max_connections,
         http_read_timeout_s=http_read_timeout_s,
         ws_read_timeout_s=ws_read_timeout_s,
@@ -1196,10 +1245,14 @@ def main(argv: list[str] | None = None) -> int:
     if ai_responder is not None:
         print(f"AI reply on: AMD {ai_responder.model} via {ai_responder.base_url}",
               file=sys.stderr)
+    win_client = _executor.WinAgentClient.from_env() if _executor else None
+    if win_client is not None:
+        print(f"Executor on: win-agent {win_client.base_url}", file=sys.stderr)
     server = make_server(
         host=args.host,
         port=args.port,
         ai_responder=ai_responder,
+        win_client=win_client,
         token=token,
         allow_no_auth=args.allow_no_auth,
     )
