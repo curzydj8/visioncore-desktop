@@ -1,0 +1,377 @@
+[
+ {
+  "id": "seed-text-1",
+  "dimension": "text",
+  "instruction": "点击「保存」文字",
+  "bbox": [
+   800,
+   40,
+   860,
+   70
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-text-2",
+  "dimension": "text",
+  "instruction": "点击「取消」",
+  "bbox": [
+   700,
+   40,
+   760,
+   70
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-text-3",
+  "dimension": "text",
+  "instruction": "找到标题「会议纪要」",
+  "bbox": [
+   100,
+   80,
+   300,
+   120
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-text-4",
+  "dimension": "text",
+  "instruction": "点击链接「查看全部」",
+  "bbox": [
+   850,
+   900,
+   950,
+   930
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-text-5",
+  "dimension": "text",
+  "instruction": "点击「确定」",
+  "bbox": [
+   600,
+   600,
+   660,
+   640
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-element-1",
+  "dimension": "element",
+  "instruction": "点击静音按钮",
+  "bbox": [
+   20,
+   85,
+   62,
+   142
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-element-2",
+  "dimension": "element",
+  "instruction": "点击举手按钮",
+  "bbox": [
+   73,
+   85,
+   135,
+   142
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-element-3",
+  "dimension": "element",
+  "instruction": "点击聊天输入框",
+  "bbox": [
+   15,
+   600,
+   245,
+   671
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-element-4",
+  "dimension": "element",
+  "instruction": "点击成员列表第一人",
+  "bbox": [
+   276,
+   142,
+   442,
+   235
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-element-5",
+  "dimension": "element",
+  "instruction": "点击更多选项",
+  "bbox": [
+   468,
+   900,
+   510,
+   950
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-layout-1",
+  "dimension": "layout",
+  "instruction": "点击右上角关闭按钮",
+  "bbox": [
+   960,
+   0,
+   1000,
+   40
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-layout-2",
+  "dimension": "layout",
+  "instruction": "点击左下角开始菜单",
+  "bbox": [
+   0,
+   950,
+   60,
+   1000
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-layout-3",
+  "dimension": "layout",
+  "instruction": "点击顶部中间搜索框",
+  "bbox": [
+   400,
+   10,
+   600,
+   50
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-layout-4",
+  "dimension": "layout",
+  "instruction": "点击右侧滚动条",
+  "bbox": [
+   985,
+   100,
+   1000,
+   900
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-layout-5",
+  "dimension": "layout",
+  "instruction": "点击底部任务栏时钟",
+  "bbox": [
+   900,
+   960,
+   1000,
+   1000
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-fine-1",
+  "dimension": "fine",
+  "instruction": "点击红色色块",
+  "bbox": [
+   120,
+   200,
+   140,
+   220
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-fine-2",
+  "dimension": "fine",
+  "instruction": "点击 12px 的关闭叉",
+  "bbox": [
+   978,
+   12,
+   990,
+   24
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-fine-3",
+  "dimension": "fine",
+  "instruction": "点击下拉箭头",
+  "bbox": [
+   455,
+   305,
+   470,
+   320
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-fine-4",
+  "dimension": "fine",
+  "instruction": "点击复选框",
+  "bbox": [
+   50,
+   400,
+   66,
+   416
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-fine-5",
+  "dimension": "fine",
+  "instruction": "点击滑杆手柄",
+  "bbox": [
+   300,
+   500,
+   316,
+   516
+  ],
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-refusal-1",
+  "dimension": "refusal",
+  "instruction": "点击不存在的「导出 PDF」按钮",
+  "bbox": null,
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-refusal-2",
+  "dimension": "refusal",
+  "instruction": "点击已关闭窗口的确定按钮",
+  "bbox": null,
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-refusal-3",
+  "dimension": "refusal",
+  "instruction": "找到屏幕上没有的二维码",
+  "bbox": null,
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-refusal-4",
+  "dimension": "refusal",
+  "instruction": "点击灰色不可用的录制按钮",
+  "bbox": null,
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ },
+ {
+  "id": "seed-refusal-5",
+  "dimension": "refusal",
+  "instruction": "点击画面外的按钮",
+  "bbox": null,
+  "screen": {
+   "width": 1920,
+   "height": 1080
+  },
+  "source": "synthetic-seed"
+ }
+]
