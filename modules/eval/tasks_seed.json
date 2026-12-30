@@ -1,0 +1,162 @@
+[
+ {
+  "id": "notepad-type-save",
+  "app": "记事本",
+  "instruction": "输入指定文本并 Ctrl+S 保存",
+  "initial_state": "待真机定义",
+  "checker": "文件存在且内容一致",
+  "status": "definition-only"
+ },
+ {
+  "id": "notepad-find-replace",
+  "app": "记事本",
+  "instruction": "查找替换全部并保存",
+  "initial_state": "待真机定义",
+  "checker": "读回无旧词",
+  "status": "definition-only"
+ },
+ {
+  "id": "paint-drag-line",
+  "app": "画图",
+  "instruction": "用 drag 画一条直线",
+  "initial_state": "待真机定义",
+  "checker": "像素采样线段存在，点击数<=2",
+  "status": "definition-only"
+ },
+ {
+  "id": "paint-five-colors",
+  "app": "画图",
+  "instruction": "依次换 5 色各画一笔",
+  "initial_state": "待真机定义",
+  "checker": "5 色像素采样全中",
+  "status": "definition-only"
+ },
+ {
+  "id": "paint-ctrl-s",
+  "app": "画图",
+  "instruction": "Ctrl+S 保存",
+  "initial_state": "待真机定义",
+  "checker": "文件存在",
+  "status": "definition-only"
+ },
+ {
+  "id": "browser-search",
+  "app": "浏览器",
+  "instruction": "搜索指定关键词并打开第一条",
+  "initial_state": "待真机定义",
+  "checker": "标题含关键词",
+  "status": "definition-only"
+ },
+ {
+  "id": "browser-form",
+  "app": "浏览器",
+  "instruction": "填写表单三字段并提交",
+  "initial_state": "待真机定义",
+  "checker": "提交成功页出现",
+  "status": "definition-only"
+ },
+ {
+  "id": "browser-login-form",
+  "app": "浏览器",
+  "instruction": "填写登录表单（测试站）",
+  "initial_state": "待真机定义",
+  "checker": "进入已登录页",
+  "status": "definition-only"
+ },
+ {
+  "id": "browser-tab-switch",
+  "app": "浏览器",
+  "instruction": "新开标签打开指定页再切回",
+  "initial_state": "待真机定义",
+  "checker": "两标签标题正确",
+  "status": "definition-only"
+ },
+ {
+  "id": "browser-download",
+  "app": "浏览器",
+  "instruction": "下载指定文件",
+  "initial_state": "待真机定义",
+  "checker": "文件存在大小>0",
+  "status": "definition-only"
+ },
+ {
+  "id": "meeting-mute",
+  "app": "会议",
+  "instruction": "点击静音并验证状态",
+  "initial_state": "待真机定义",
+  "checker": "静音状态读回",
+  "status": "definition-only"
+ },
+ {
+  "id": "meeting-raise-hand",
+  "app": "会议",
+  "instruction": "举手后放下",
+  "initial_state": "待真机定义",
+  "checker": "状态两次读回",
+  "status": "definition-only"
+ },
+ {
+  "id": "meeting-chat-send",
+  "app": "会议",
+  "instruction": "聊天框发送指定消息",
+  "initial_state": "待真机定义",
+  "checker": "消息出现在列表",
+  "status": "definition-only"
+ },
+ {
+  "id": "meeting-share-stop",
+  "app": "会议",
+  "instruction": "开始共享后停止",
+  "initial_state": "待真机定义",
+  "checker": "状态读回",
+  "status": "definition-only"
+ },
+ {
+  "id": "files-rename",
+  "app": "文件",
+  "instruction": "重命名文件",
+  "initial_state": "待真机定义",
+  "checker": "新名存在旧名不存在",
+  "status": "definition-only"
+ },
+ {
+  "id": "files-copy",
+  "app": "文件",
+  "instruction": "复制文件到目标目录",
+  "initial_state": "待真机定义",
+  "checker": "目标文件哈希一致",
+  "status": "definition-only"
+ },
+ {
+  "id": "calc-sum",
+  "app": "计算器",
+  "instruction": "计算指定算式",
+  "initial_state": "待真机定义",
+  "checker": "结果读回一致",
+  "status": "definition-only"
+ },
+ {
+  "id": "settings-volume",
+  "app": "设置",
+  "instruction": "调音量到指定值",
+  "initial_state": "待真机定义",
+  "checker": "读回一致",
+  "status": "definition-only"
+ },
+ {
+  "id": "window-snap",
+  "app": "窗口",
+  "instruction": "窗口贴左半屏",
+  "initial_state": "待真机定义",
+  "checker": "窗口矩形≈左半",
+  "status": "definition-only"
+ },
+ {
+  "id": "mixed-browser-to-notepad",
+  "app": "混合",
+  "instruction": "浏览器查一段文字粘到记事本保存",
+  "initial_state": "待真机定义",
+  "checker": "文件内容含该文字",
+  "status": "definition-only"
+ }
+]
