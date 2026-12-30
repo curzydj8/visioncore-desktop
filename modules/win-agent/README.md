@@ -16,8 +16,19 @@ returned `ok:true` (false positive), and path ids are reused by other
 windows after re-walk — always re-fetch `/elements` immediately before act
 and verify effect, never trust `ok` alone.
 
-**P0 upgrade 2026-12-21 (v0.2.0, mock-tested 29/29, NOT yet deployed to or
-verified on the guest):** per-window scoped query (`GET /windows`,
+**P0 round 2026-12-30 (v0.3.0, guest-verified, tests 58/58):** drag
+action, modifier key combos (dialect-aware SendKeys: uiautomation
+`{Ctrl}s`, pywinauto `^s` — mixing them types literal characters,
+found on guest), 0-1000 normalized coordinates, `pixel_color`
+expectation, screen/DPI in /health with in-process DPI awareness
+(verified at 100%/125%/150%), WIN_TOKEN enforced on non-loopback
+bind (401 without token, executor client passes with Bearer).
+Paint 5-colour drag+pixel verification exact; Ctrl+S/Ctrl+Shift+T/
+Alt+F4 verified. Scoped-find bench: Notepad warm p95 ~106ms, heavy
+WPF window (v2rayN) 2.68s — pattern probing is the bottleneck.
+See ../REAL-VALIDATION-20261230.md.
+
+**P0 upgrade 2026-12-21 (v0.2.0):** per-window scoped query (`GET /windows`,
 `GET /elements?window=`, `GET /find`) to kill the 3 s full-tree walk,
 `snapshot_id` + ElementRef on every element, ref-based `POST /act` with
 pre-execution resolve (ambiguous/gone never execute), `expect`-based
@@ -51,7 +62,7 @@ replace the element cache between resolve and execute.
 ### `GET /health`
 
 ```json
-{"ok": true, "agent": "visioncore-win-agent", "version": "0.2.0",
+{"ok": true, "agent": "visioncore-win-agent", "version": "0.3.0",
  "backend": "mock|uia", "platform": "win32|linux|...",
  "elements_cached": 17, "started": 1766200000.0}
 ```
