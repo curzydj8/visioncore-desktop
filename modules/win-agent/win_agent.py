@@ -20,6 +20,15 @@ matching the current cache version (bare x,y/key marked
 unverified_path); element_appears/element_gone check the before
 snapshot; bbox disambiguation capped at 100px by default; non-loopback
 bind without token refuses to start; POST body size capped.
+
+P0 round 2026-12-30 (优化方案 P0-2/3/4): drag action (press-move-
+release trajectory), modifier key combos (``ctrl+s`` parsed and
+converted to SendKeys syntax -- the old path sent the literal string),
+0-1000 normalized coordinate contract (``coord="norm1000"`` +
+screen_width/height, single conversion point), ``pixel_color``
+expectation for colour-change verification, and screen/DPI info in
+/health.  Mock-tested only; real-Windows verification pending
+(ai machine boot 2026-12-30 evening).
 """
 
 from __future__ import annotations
@@ -42,7 +51,7 @@ import uuid
 from typing import Any, Iterator
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 AGENT_NAME = "visioncore-win-agent"
 # Bbox disambiguation among same-name candidates must stay local: a
 # unique-nearest candidate farther than this from the ref centre is
@@ -50,6 +59,195 @@ AGENT_NAME = "visioncore-win-agent"
 DEFAULT_MAX_BBOX_DISTANCE_PX = 100.0
 # Hard cap on POST /act bodies; act JSON is small (type text included).
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
+
+# --- P0-3 coordinate contract -------------------------------------------
+# All cross-layer coordinates are 0-1000 normalized (OS-Atlas style)
+# plus the physical screen size they were normalized against.  The
+# single conversion point is norm_to_pixel(); backends only ever see
+# physical pixels.  DPI scaling is handled by the agent process being
+# DPI-aware (see _screen_info) so UIA rects and click pixels share one
+# physical-pixel space at 100%/125%/150%.
+COORD_NORM_MAX = 1000
+
+
+def norm_to_pixel(nx: Any, ny: Any, width: Any, height: Any) -> tuple[int, int]:
+    """Convert 0-1000 normalized coords to physical pixels.
+
+    Raises ValueError on anything out of contract (non-numeric,
+    outside 0..1000, non-positive screen size) -- never guesses.
+    """
+    for value, name in ((nx, "x"), (ny, "y")):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"norm {name} must be a number, got {value!r}")
+        if not 0 <= value <= COORD_NORM_MAX:
+            raise ValueError(f"norm {name}={value} outside 0..{COORD_NORM_MAX}")
+    for value, name in ((width, "screen_width"), (height, "screen_height")):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive int, got {value!r}")
+    return (
+        round(nx / COORD_NORM_MAX * (width - 1)),
+        round(ny / COORD_NORM_MAX * (height - 1)),
+    )
+
+
+def pixel_to_norm(x: int, y: int, width: int, height: int) -> tuple[float, float]:
+    """Inverse of norm_to_pixel (for reporting element centres)."""
+    if width <= 1 or height <= 1:
+        raise ValueError("screen size must exceed 1px per axis")
+    return (x / (width - 1) * COORD_NORM_MAX, y / (height - 1) * COORD_NORM_MAX)
+
+
+def _resolve_norm_coords(action: dict) -> dict:
+    """Return a copy with norm1000 coords converted to physical pixels.
+
+    Applies to click x/y and drag x1/y1/x2/y2.  No-op unless
+    action["coord"] == "norm1000".  Raises ValueError on bad input.
+    """
+    if action.get("coord") != "norm1000":
+        return action
+    width, height = action.get("screen_width"), action.get("screen_height")
+    out = dict(action)
+    if "x" in out or "y" in out:
+        out["x"], out["y"] = norm_to_pixel(out.get("x"), out.get("y"), width, height)
+    if any(k in out for k in ("x1", "y1", "x2", "y2")):
+        out["x1"], out["y1"] = norm_to_pixel(out.get("x1"), out.get("y1"), width, height)
+        out["x2"], out["y2"] = norm_to_pixel(out.get("x2"), out.get("y2"), width, height)
+    out["coord"] = "pixel"
+    out["norm_screen"] = {"width": width, "height": height}
+    return out
+
+
+# --- P0-2 modifier key combos -------------------------------------------
+# The 2026-12-21 paint run found Ctrl combos silently ineffective: the
+# old key path sent the literal string ("ctrl+s") to SendKeys, which
+# types those characters instead of holding Ctrl.  Combos are now
+# parsed, validated, and converted to SendKeys syntax (^ % +).
+_KEY_MODIFIERS = {"ctrl": "ctrl", "control": "ctrl", "alt": "alt",
+                  "shift": "shift", "win": "win", "meta": "win", "super": "win"}
+_SPECIAL_KEYS = {
+    "enter": "{ENTER}", "return": "{ENTER}", "esc": "{ESC}",
+    "escape": "{ESC}", "tab": "{TAB}", "space": " ", "backspace": "{BACKSPACE}",
+    "delete": "{DELETE}", "del": "{DELETE}", "insert": "{INSERT}",
+    "home": "{HOME}", "end": "{END}", "pageup": "{PGUP}", "pagedown": "{PGDN}",
+    "up": "{UP}", "down": "{DOWN}", "left": "{LEFT}", "right": "{RIGHT}",
+    **{f"f{i}": "{F%d}" % i for i in range(1, 13)},
+}
+
+
+def parse_key_combo(spec: Any) -> dict[str, Any]:
+    """Parse 'ctrl+shift+t' / 'alt+f4' / 'Enter' into modifiers+key.
+
+    Raises ValueError for empty specs, unknown modifiers/keys, or a
+    modifier with no key.  A bare '+' key is written 'plus'.
+    """
+    if not isinstance(spec, str) or not spec.strip():
+        raise ValueError("key must be a non-empty string")
+    parts = [part.strip().lower() for part in spec.split("+")]
+    if any(not part for part in parts):
+        raise ValueError(f"malformed key combo: {spec!r}")
+    modifiers: list[str] = []
+    for part in parts[:-1]:
+        modifier = _KEY_MODIFIERS.get(part)
+        if modifier is None:
+            raise ValueError(f"unknown modifier {part!r} in key combo {spec!r}")
+        if modifier not in modifiers:
+            modifiers.append(modifier)
+    key = parts[-1]
+    if key in _KEY_MODIFIERS:
+        raise ValueError(f"key combo {spec!r} has no non-modifier key")
+    if key == "plus":
+        key = "+"
+    elif len(key) > 1 and key not in _SPECIAL_KEYS:
+        raise ValueError(f"unknown key {key!r} in key combo {spec!r}")
+    return {"modifiers": modifiers, "key": key}
+
+
+# The two SendKeys dialects differ and mixing them silently types
+# literal characters (real-guest finding 2026-12-30: "^s" in
+# uiautomation typed "^s" into Notepad instead of Ctrl+S).
+#   uiautomation: {Ctrl}s, {Ctrl}{Shift}t, {Alt}{F4}, {BACK}, {PAGEUP}
+#   pywinauto:    ^s, ^+t, %{F4}, {BACKSPACE}, {PGUP}
+_UIA_SPECIAL_KEYS = {
+    **_SPECIAL_KEYS,
+    "backspace": "{BACK}", "pageup": "{PAGEUP}", "pagedown": "{PAGEDOWN}",
+    "space": "{SPACE}",
+}
+
+
+def key_combo_to_sendkeys(parsed: dict[str, Any], dialect: str = "uiautomation") -> str:
+    """Convert parse_key_combo output to the backend's SendKeys dialect."""
+    if "win" in parsed["modifiers"]:
+        if dialect == "uiautomation":
+            prefix = "".join(
+                {"ctrl": "{Ctrl}", "alt": "{Alt}", "shift": "{Shift}",
+                 "win": "{Win}"}[m]
+                for m in parsed["modifiers"]
+            )
+            key = parsed["key"]
+            body = _UIA_SPECIAL_KEYS.get(key, key)
+            return prefix + body
+        raise ValueError("win modifier not supported via pywinauto SendKeys")
+    key = parsed["key"]
+    if dialect == "uiautomation":
+        prefix = "".join(
+            {"ctrl": "{Ctrl}", "alt": "{Alt}", "shift": "{Shift}"}[m]
+            for m in parsed["modifiers"]
+        )
+        return prefix + _UIA_SPECIAL_KEYS.get(key, key)
+    prefix = "".join(
+        {"ctrl": "^", "alt": "%", "shift": "+"}[m] for m in parsed["modifiers"]
+    )
+    if key in _SPECIAL_KEYS:
+        body = _SPECIAL_KEYS[key]
+    elif key in "+^%~(){}[]":
+        body = "{%s}" % key  # SendKeys metacharacters must be braced
+    else:
+        body = key
+    return prefix + body
+
+
+def key_spec_to_sendkeys(spec: Any, dialect: str = "uiautomation") -> tuple[str, list[str]]:
+    """Resolve a /act key spec to SendKeys syntax + modifiers.
+
+    Two dialects reach this agent: combo syntax (``ctrl+s``,
+    ``alt+f4``) and the console executor's raw SendKeys syntax
+    (``{ENTER}``, ``{LWIN}r``, ``notepad{ENTER}``).  A spec containing
+    braces is already SendKeys and passes through (balanced braces
+    required); anything else is parsed as a combo, so ``ctrl+s`` can
+    never again be typed literally.
+    """
+    if isinstance(spec, str) and "{" in spec:
+        depth = 0
+        for char in spec:
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth < 0:
+                    break
+        if depth != 0 or not spec.strip():
+            raise ValueError(f"malformed SendKeys spec: {spec!r}")
+        return spec, []
+    parsed = parse_key_combo(spec)
+    return key_combo_to_sendkeys(parsed, dialect), parsed["modifiers"]
+
+
+def drag_trajectory(
+    x1: int, y1: int, x2: int, y2: int, steps: int = 20
+) -> list[tuple[int, int]]:
+    """Linear press-move-release waypoints, endpoints inclusive.
+
+    steps is clamped to 2..200; the paint task's dense-click strokes
+    (660 clicks) become one drag with ~20 waypoints.
+    """
+    steps = max(2, min(200, int(steps)))
+    return [
+        (
+            round(x1 + (x2 - x1) * i / (steps - 1)),
+            round(y1 + (y2 - y1) * i / (steps - 1)),
+        )
+        for i in range(steps)
+    ]
 ALLOWED_PATTERNS = {
     "invoke",
     "value",
@@ -446,6 +644,7 @@ EXPECTATION_TYPES = {
     "focused",
     "name_equals",
     "enabled_equals",
+    "pixel_color",
 }
 
 
@@ -457,6 +656,7 @@ def verify_expectation(
     before_elements: list[dict] | None,
     after_elements: list[dict],
     expectation: Any,
+    pixel_sampler: Any = None,
 ) -> dict[str, Any]:
     """Verify one expectation against the after-action element list.
 
@@ -470,6 +670,49 @@ def verify_expectation(
     if kind not in EXPECTATION_TYPES:
         return _verify_result(
             False, "unknown", {"error": f"unknown expectation type: {kind!r}"}
+        )
+
+    if kind == "pixel_color":
+        # Colour-change verification (paint 换色不稳, 2026-12-21): the
+        # action executed but the colour never took, and no element
+        # expectation could see it.  Reads one physical pixel back.
+        x, y = expectation.get("x"), expectation.get("y")
+        color = expectation.get("color")
+        tolerance = expectation.get("tolerance", 16)
+        if type(x) is not int or type(y) is not int:
+            return _verify_result(
+                False, "unknown", {"error": "pixel_color requires integer x/y"}
+            )
+        if (
+            not isinstance(color, (list, tuple))
+            or len(color) != 3
+            or any(type(c) is not int or not 0 <= c <= 255 for c in color)
+        ):
+            return _verify_result(
+                False, "unknown", {"error": "pixel_color requires color [r,g,b] 0..255"}
+            )
+        if pixel_sampler is None:
+            return _verify_result(
+                False, "unknown", {"error": "no pixel sampler on this backend"}
+            )
+        try:
+            actual = pixel_sampler(x, y)
+        except Exception as exc:
+            return _verify_result(
+                False, "unknown", {"error": f"pixel sample failed: {exc}"}
+            )
+        if actual is None:
+            return _verify_result(
+                False, "unknown", {"error": f"no pixel at ({x},{y})"}
+            )
+        diff = max(abs(int(a) - int(c)) for a, c in zip(actual, color))
+        ok = diff <= tolerance
+        return _verify_result(
+            ok,
+            "verified" if ok else "failed",
+            {"x": x, "y": y, "expected": list(color),
+             "actual": list(actual), "max_channel_diff": diff,
+             "tolerance": tolerance},
         )
 
     if kind == "element_appears":
@@ -771,12 +1014,28 @@ def _act_orchestrated(backend: Any, action: Any) -> dict[str, Any]:
         for k, v in action.items()
         if k not in ("ref", "expect", "expectation", "window", "snapshot_id")
     }
+    # (rebuilt below after coordinate conversion)
 
     # Direct element_id path (P0-2): validate against the current
     # cache version BEFORE any fresh walk, which would replace the
     # cache (and the version) the caller's id refers to.
+    # P0-3: convert normalized coords once, before any backend sees them.
+    try:
+        action = _resolve_norm_coords(action)
+    except ValueError as exc:
+        return {
+            "kind": action.get("kind"),
+            "executed": False,
+            "verified": False if has_expectation else None,
+            "ok": False,
+            "verification": None,
+            "error": f"bad_coordinates: {exc}",
+            "unverified_path": True,
+            "before_snapshot_id": None,
+            "after_snapshot_id": None,
+        }
     direct_element_id = action.get("element_id") if ref is None else None
-    if action.get("kind") == "key":
+    if action.get("kind") in ("key", "drag"):
         # Keys carry no element target; a stray element_id is ignored
         # and the key path stays explicitly unverified.
         direct_element_id = None
@@ -863,6 +1122,20 @@ def _act_orchestrated(backend: Any, action: Any) -> dict[str, Any]:
         execute_action.pop("x", None)
         execute_action.pop("y", None)
 
+    # Rebuild from the (possibly coordinate-converted) action, keeping
+    # any ref-resolved element_id.
+    resolved_element_id = execute_action.get("element_id")
+    execute_action = {
+        k: v
+        for k, v in action.items()
+        if k not in ("ref", "expect", "expectation", "window", "snapshot_id")
+    }
+    if resolved_element_id is not None:
+        execute_action["element_id"] = resolved_element_id
+        execute_action.pop("x", None)
+        execute_action.pop("y", None)
+    if action.get("kind") in ("key", "drag"):
+        execute_action.pop("element_id", None)
     raw = backend._execute_impl(execute_action)
     executed = bool(raw.get("ok"))
     error = raw.get("error")
@@ -874,7 +1147,10 @@ def _act_orchestrated(backend: Any, action: Any) -> dict[str, Any]:
         if executed:
             after_snapshot_id, after_elements = _take_snapshot(backend, window=scope)
             verification = verify_expectation(
-                before_elements, after_elements, expectation
+                before_elements,
+                after_elements,
+                expectation,
+                pixel_sampler=getattr(backend, "pixel_color", None),
             )
             verified = bool(verification["verified"])
         else:
@@ -1010,6 +1286,7 @@ class MockBackend(_BackendMixin):
         self.actions: list[dict[str, Any]] = []
         self._values: dict[str, str] = {"0/2/1": "", "1/1": ""}
         self._focused_id: str | None = None
+        self._pixels: dict[tuple[int, int], tuple[int, int, int]] = {}
         self._lock = threading.RLock()
         self._current_snapshot_id: str | None = None
         self._last_snapshot_elements: list[dict] | None = None
@@ -1227,7 +1504,17 @@ class MockBackend(_BackendMixin):
             "backend": self.backend_name,
             "platform": platform.system().lower(),
             "elements_cached": len(self._tree),
+            "screen": {"width": 1920, "height": 1080, "dpi_scale": 1.0},
         }
+
+    def set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> None:
+        """Test hook: seed the mock canvas for pixel_color checks."""
+        with self._lock:
+            self._pixels[(x, y)] = color
+
+    def pixel_color(self, x: int, y: int) -> tuple[int, int, int] | None:
+        with self._lock:
+            return self._pixels.get((x, y), (255, 255, 255))
 
     def _execute_impl(self, action: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(action, dict):
@@ -1279,10 +1566,37 @@ class MockBackend(_BackendMixin):
                 return {"ok": True, **recorded}
 
             if kind == "key":
-                key = action.get("key")
-                if not isinstance(key, str) or not key:
-                    return {"ok": False, "error": "key must be a non-empty string"}
-                recorded = {"kind": "key", "key": key}
+                try:
+                    sendkeys, modifiers = key_spec_to_sendkeys(action.get("key"))
+                except ValueError as exc:
+                    return {"ok": False, "error": f"bad_key: {exc}"}
+                recorded = {
+                    "kind": "key",
+                    "key": action.get("key"),
+                    "modifiers": modifiers,
+                    "sendkeys": sendkeys,
+                }
+                self.actions.append(dict(recorded))
+                return {"ok": True, **recorded}
+
+            if kind == "drag":
+                coords = [action.get(k) for k in ("x1", "y1", "x2", "y2")]
+                if any(type(c) is not int for c in coords):
+                    return {
+                        "ok": False,
+                        "error": "drag requires integer x1/y1/x2/y2",
+                    }
+                steps = action.get("steps", 20)
+                if type(steps) is not int or steps < 2:
+                    return {"ok": False, "error": "drag steps must be an int >= 2"}
+                trajectory = drag_trajectory(*coords, steps=steps)
+                recorded = {
+                    "kind": "drag",
+                    "x1": coords[0], "y1": coords[1],
+                    "x2": coords[2], "y2": coords[3],
+                    "steps": len(trajectory),
+                    "trajectory": trajectory,
+                }
                 self.actions.append(dict(recorded))
                 return {"ok": True, **recorded}
 
@@ -1325,6 +1639,81 @@ def _windows_input_state() -> dict[str, Any]:
         "foreground_window": title,
         "source": "windows",
     }
+
+
+_DPI_AWARE = False
+
+
+def _set_dpi_aware() -> bool:
+    """Make this process DPI-aware before any UIA/coordinate work.
+
+    Without it, at 125%/150% scaling Windows virtualizes coordinates:
+    UIA rects, click pixels and GetPixel would disagree.  Tries
+    per-monitor-v2 awareness context first, falls back to the legacy
+    SetProcessDPIAware.  No-op (False) off Windows.  Must run before
+    the backend is created; result is reported in /health.
+    """
+    global _DPI_AWARE
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    try:
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            _DPI_AWARE = True
+            return True
+    except Exception:
+        pass
+    try:
+        _DPI_AWARE = bool(user32.SetProcessDPIAware())
+    except Exception:
+        _DPI_AWARE = False
+    return _DPI_AWARE
+
+
+def _windows_screen_info() -> dict[str, Any]:
+    """Physical screen size + DPI scale (Windows only, ctypes).
+
+    The agent must run DPI-aware (SetProcessDPIAware at startup on the
+    guest) so UIA rects, click pixels and GetPixel share physical
+    pixels at 100%/125%/150% scaling; dpi_scale is reported so the
+    caller can detect a non-100% desktop instead of drifting silently.
+    NOT yet verified on real Windows (P0-3).
+    """
+    if sys.platform != "win32":
+        raise RuntimeError("screen info requires Windows (win32)")
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    width = int(user32.GetSystemMetrics(0))   # SM_CXSCREEN
+    height = int(user32.GetSystemMetrics(1))  # SM_CYSCREEN
+    dpi = 96
+    try:
+        dpi = int(user32.GetDpiForSystem())
+    except Exception:
+        try:
+            hdc = user32.GetDC(0)
+            dpi = int(ctypes.windll.gdi32.GetDeviceCaps(hdc, 88))  # LOGPIXELSX
+            user32.ReleaseDC(0, hdc)
+        except Exception:
+            dpi = 96
+    return {"width": width, "height": height, "dpi_scale": dpi / 96.0}
+
+
+def _windows_pixel_color(x: int, y: int) -> tuple[int, int, int] | None:
+    """Read one physical pixel via GDI GetPixel.  NOT yet real-verified."""
+    if sys.platform != "win32":
+        raise RuntimeError("pixel_color requires Windows (win32)")
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    gdi32 = ctypes.windll.gdi32  # type: ignore[attr-defined]
+    hdc = user32.GetDC(0)
+    if not hdc:
+        return None
+    try:
+        value = int(gdi32.GetPixel(hdc, x, y))
+    finally:
+        user32.ReleaseDC(0, hdc)
+    if value == -1:  # CLR_INVALID
+        return None
+    return (value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF)
 
 
 class UiaBackend(_BackendMixin):
@@ -1627,7 +2016,7 @@ class UiaBackend(_BackendMixin):
     def health(self) -> dict[str, Any]:
         with self._lock:
             count = len(self._cache)
-        return {
+        result = {
             "ok": True,
             "agent": AGENT_NAME,
             "version": VERSION,
@@ -1635,12 +2024,72 @@ class UiaBackend(_BackendMixin):
             "platform": platform.system().lower(),
             "elements_cached": count,
         }
+        try:
+            result["screen"] = self.screen_info()
+        except Exception:
+            pass  # health must not fail on a DPI probe
+        return result
+
+    def screen_info(self) -> dict[str, Any]:
+        return _windows_screen_info()
+
+    def pixel_color(self, x: int, y: int) -> tuple[int, int, int] | None:
+        return _windows_pixel_color(x, y)
 
     def _send_key(self, key: str) -> None:
         if self._framework == "uiautomation":
-            self._automation.SendKeys(key)
+            # Default waitTime=0.5s dominated key-act latency on the
+            # guest; verification walks provide the settle time.
+            self._automation.SendKeys(key, waitTime=0.05)
         else:
             self._send_keys(key)
+
+    def _drag(
+        self, trajectory: list[tuple[int, int]], duration_ms: Any = 300
+    ) -> None:
+        """Press-move-release along waypoints.
+
+        uiautomation exposes PressMouse/MoveTo/ReleaseMouse; pywinauto
+        exposes mouse.press/move/release.  The release runs in finally
+        so a failed move never leaves the button held down.
+        Real-guest finding 2026-12-30: uiautomation ReleaseMouse takes
+        only waitTime (no coords -- it releases at the cursor), and
+        every MoveTo/Press/Release defaults to a 0.5s wait, which made
+        a 20-step drag take ~14s; pass waitTime=0 and pace by
+        duration_ms instead.
+        """
+        if not trajectory:
+            raise ValueError("empty drag trajectory")
+        try:
+            delay = max(0.0, float(duration_ms) / 1000.0) / max(
+                1, len(trajectory) - 1
+            )
+        except (TypeError, ValueError):
+            delay = 0.015
+        x0, y0 = trajectory[0]
+        if self._framework == "uiautomation":
+            auto = self._automation
+            auto.MoveTo(x0, y0, moveSpeed=0, waitTime=0)
+            auto.PressMouse(x0, y0, waitTime=0)
+            try:
+                for x, y in trajectory[1:]:
+                    auto.MoveTo(x, y, moveSpeed=0, waitTime=0)
+                    if delay:
+                        time.sleep(delay)
+            finally:
+                auto.ReleaseMouse(waitTime=0)
+        else:
+            from pywinauto import mouse  # type: ignore[import-not-found]
+
+            mouse.move(coords=(x0, y0))
+            mouse.press(coords=(x0, y0))
+            try:
+                for x, y in trajectory[1:]:
+                    mouse.move(coords=(x, y))
+                    if delay:
+                        time.sleep(delay)
+            finally:
+                mouse.release(coords=trajectory[-1])
 
     def _execute_impl(self, action: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(action, dict):
@@ -1648,17 +2097,43 @@ class UiaBackend(_BackendMixin):
         kind = action.get("kind")
         try:
             if kind == "key":
-                key = action.get("key")
-                if not isinstance(key, str) or not key:
-                    return {"ok": False, "error": "key must be a non-empty string"}
-                key_map = {
-                    "Enter": "{ENTER}",
-                    "Escape": "{ESC}",
-                    "Tab": "{TAB}",
-                    "space": " ",
+                # P0-2: parse combos (ctrl+s) instead of sending the
+                # literal string, which typed the characters.
+                try:
+                    sendkeys, modifiers = key_spec_to_sendkeys(
+                        action.get("key"), dialect=self._framework
+                    )
+                except ValueError as exc:
+                    return {"ok": False, "error": f"bad_key: {exc}"}
+                self._send_key(sendkeys)
+                return {
+                    "ok": True,
+                    "kind": "key",
+                    "key": action.get("key"),
+                    "modifiers": modifiers,
+                    "sendkeys": sendkeys,
                 }
-                self._send_key(key_map.get(key, key))
-                return {"ok": True, "kind": "key", "key": key}
+
+            if kind == "drag":
+                coords = [action.get(k) for k in ("x1", "y1", "x2", "y2")]
+                if any(type(c) is not int for c in coords):
+                    return {
+                        "ok": False,
+                        "error": "drag requires integer x1/y1/x2/y2",
+                    }
+                steps = action.get("steps", 20)
+                if type(steps) is not int or steps < 2:
+                    return {"ok": False, "error": "drag steps must be an int >= 2"}
+                duration_ms = action.get("duration_ms", 300)
+                trajectory = drag_trajectory(*coords, steps=steps)
+                self._drag(trajectory, duration_ms)
+                return {
+                    "ok": True,
+                    "kind": "drag",
+                    "x1": coords[0], "y1": coords[1],
+                    "x2": coords[2], "y2": coords[3],
+                    "steps": len(trajectory),
+                }
 
             element_id = action.get("element_id")
             control = None
@@ -1691,7 +2166,7 @@ class UiaBackend(_BackendMixin):
                 if type(x) is not int or type(y) is not int:
                     return {"ok": False, "error": "click requires element_id or integer x/y"}
                 if self._framework == "uiautomation":
-                    self._automation.Click(x, y)
+                    self._automation.Click(x, y, waitTime=0.05)
                 else:
                     self._send_key(f"{{CLICK {x} {y}}}")
                 return {"ok": True, "kind": "click", "x": x, "y": y}
@@ -1730,7 +2205,7 @@ def make_handler(backend: Any) -> type[http.server.BaseHTTPRequestHandler]:
     token = os.environ.get("VISIONCORE_WIN_TOKEN")
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        server_version = "VisionCoreWinAgent/0.2.0"
+        server_version = f"VisionCoreWinAgent/{VERSION}"
 
         def log_message(self, fmt: str, *args: Any) -> None:
             return
@@ -1776,6 +2251,7 @@ def make_handler(backend: Any) -> type[http.server.BaseHTTPRequestHandler]:
                         "backend": backend.backend_name,
                         "platform": platform.system().lower(),
                         "elements_cached": result.get("elements_cached", 0),
+                        "dpi_aware": _DPI_AWARE,
                         "started": started,
                     }
                 )
@@ -1964,6 +2440,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
+    _set_dpi_aware()  # before any UIA/coordinate work (P0-3)
     if args.mock:
         backend: Any = MockBackend()
     elif sys.platform == "win32":
