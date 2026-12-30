@@ -69,7 +69,10 @@ class MockBackendTests(unittest.TestCase):
         backend = win_agent.MockBackend()
         self.assertTrue(backend.act({"kind": "key", "key": "Enter"})["ok"])
         self.assertTrue(backend.act({"kind": "click", "x": 12, "y": 34})["ok"])
-        self.assertEqual(backend.actions[0], {"kind": "key", "key": "Enter"})
+        self.assertEqual(
+            backend.actions[0],
+            {"kind": "key", "key": "Enter", "modifiers": [], "sendkeys": "{ENTER}"},
+        )
         self.assertEqual(
             backend.actions[1], {"kind": "click", "x": 12, "y": 34}
         )
@@ -1039,6 +1042,194 @@ class UiaBackendTests(unittest.TestCase):
         self.assertTrue(walk_entered.is_set())
         self.assertTrue(results["act"]["executed"])  # type: ignore[index]
         self.assertEqual(results["snap"]["count"], 0)  # type: ignore[index]
+
+
+class P0ActionCompletionTests(unittest.TestCase):
+    """2026-12-30 P0-2/3: drag, key combos, norm coords, pixel_color."""
+
+    def test_parse_key_combo(self) -> None:
+        self.assertEqual(
+            win_agent.parse_key_combo("ctrl+s"),
+            {"modifiers": ["ctrl"], "key": "s"},
+        )
+        self.assertEqual(
+            win_agent.parse_key_combo("Ctrl+Shift+T")["modifiers"],
+            ["ctrl", "shift"],
+        )
+        self.assertEqual(win_agent.parse_key_combo("alt+f4")["key"], "f4")
+        self.assertEqual(win_agent.parse_key_combo("Enter")["key"], "enter")
+        for bad in ("", "ctrl+", "ctrl", "hyper+s", "ctrl+banana", None, 3):
+            with self.assertRaises(ValueError):
+                win_agent.parse_key_combo(bad)
+
+    def test_key_combo_to_sendkeys(self) -> None:
+        # uiautomation dialect (real guest backend): {Ctrl}s, NOT ^s --
+        # "^s" typed literal characters on the guest 2026-12-30.
+        cases = {
+            "ctrl+s": "{Ctrl}s",
+            "ctrl+shift+t": "{Ctrl}{Shift}t",
+            "alt+f4": "{Alt}{F4}",
+            "Enter": "{ENTER}",
+            "ctrl+plus": "{Ctrl}+",
+            "a": "a",
+            "win+d": "{Win}d",
+            "backspace": "{BACK}",
+            "pageup": "{PAGEUP}",
+        }
+        for spec, expected in cases.items():
+            got = win_agent.key_combo_to_sendkeys(win_agent.parse_key_combo(spec))
+            self.assertEqual(got, expected, spec)
+        # pywinauto dialect keeps the ^%+ prefix syntax.
+        pywinauto_cases = {
+            "ctrl+s": "^s",
+            "ctrl+shift+t": "^+t",
+            "alt+f4": "%{F4}",
+            "backspace": "{BACKSPACE}",
+            "pageup": "{PGUP}",
+        }
+        for spec, expected in pywinauto_cases.items():
+            got = win_agent.key_combo_to_sendkeys(
+                win_agent.parse_key_combo(spec), dialect="pywinauto")
+            self.assertEqual(got, expected, spec)
+        with self.assertRaises(ValueError):
+            win_agent.key_combo_to_sendkeys(
+                win_agent.parse_key_combo("win+d"), dialect="pywinauto")
+
+    def test_ctrl_s_act_records_sendkeys_not_literal(self) -> None:
+        backend = win_agent.MockBackend()
+        result = backend.act({"kind": "key", "key": "ctrl+s"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["sendkeys"], "{Ctrl}s")
+        bad = backend.act({"kind": "key", "key": "ctrl+banana"})
+        self.assertFalse(bad["ok"])
+        self.assertFalse(bad["executed"])
+
+    def test_drag_trajectory_endpoints_and_clamp(self) -> None:
+        traj = win_agent.drag_trajectory(0, 0, 100, 50, steps=5)
+        self.assertEqual(traj[0], (0, 0))
+        self.assertEqual(traj[-1], (100, 50))
+        self.assertEqual(len(traj), 5)
+        self.assertEqual(len(win_agent.drag_trajectory(0, 0, 1, 1, steps=9999)), 200)
+        self.assertEqual(len(win_agent.drag_trajectory(0, 0, 1, 1, steps=1)), 2)
+
+    def test_drag_act_mock(self) -> None:
+        backend = win_agent.MockBackend()
+        result = backend.act(
+            {"kind": "drag", "x1": 10, "y1": 10, "x2": 210, "y2": 110, "steps": 20}
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["steps"], 20)
+        self.assertEqual(backend.actions[-1]["trajectory"][0], (10, 10))
+        bad = backend.act({"kind": "drag", "x1": 10, "y1": 10, "x2": "x", "y2": 1})
+        self.assertFalse(bad["ok"])
+
+    def test_norm_to_pixel_contract(self) -> None:
+        self.assertEqual(win_agent.norm_to_pixel(0, 0, 1920, 1080), (0, 0))
+        self.assertEqual(win_agent.norm_to_pixel(1000, 1000, 1920, 1080), (1919, 1079))
+        self.assertEqual(win_agent.norm_to_pixel(500, 500, 1920, 1080), (960, 540))
+        # Same normalized point, different DPI-scaled physical screens:
+        # conversion is proportional, so point-in-box is scale-invariant.
+        for w, h in ((1920, 1080), (2400, 1350), (2880, 1620)):
+            x, y = win_agent.norm_to_pixel(250, 750, w, h)
+            nx, ny = win_agent.pixel_to_norm(x, y, w, h)
+            self.assertAlmostEqual(nx, 250, delta=1)
+            self.assertAlmostEqual(ny, 750, delta=1)
+        for bad in ((-1, 0, 1920, 1080), (0, 1001, 1920, 1080),
+                    (0, 0, 0, 1080), ("5", 0, 1920, 1080)):
+            with self.assertRaises(ValueError):
+                win_agent.norm_to_pixel(*bad)
+
+    def test_norm_click_and_drag_convert_once(self) -> None:
+        backend = win_agent.MockBackend()
+        result = backend.act({
+            "kind": "click", "coord": "norm1000", "x": 500, "y": 500,
+            "screen_width": 1920, "screen_height": 1080,
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual((result["x"], result["y"]), (960, 540))
+        drag = backend.act({
+            "kind": "drag", "coord": "norm1000",
+            "x1": 0, "y1": 0, "x2": 1000, "y2": 1000,
+            "screen_width": 1920, "screen_height": 1080,
+        })
+        self.assertTrue(drag["ok"])
+        self.assertEqual((drag["x2"], drag["y2"]), (1919, 1079))
+        bad = backend.act({
+            "kind": "click", "coord": "norm1000", "x": 500, "y": 500,
+        })
+        self.assertFalse(bad["ok"])
+        self.assertFalse(bad["executed"])
+        self.assertIn("bad_coordinates", bad["error"])
+
+    def test_pixel_color_expectation_catches_failed_colour_change(self) -> None:
+        backend = win_agent.MockBackend()
+        backend.set_pixel(100, 100, (255, 0, 0))
+        ok = backend.act({
+            "kind": "click", "x": 100, "y": 100,
+            "expect": {"type": "pixel_color", "x": 100, "y": 100,
+                       "color": [250, 10, 10], "tolerance": 16},
+        })
+        self.assertTrue(ok["ok"])
+        self.assertTrue(ok["verified"])
+        # Deliberate failure: colour never took (still red, expect blue).
+        failed = backend.act({
+            "kind": "click", "x": 100, "y": 100,
+            "expect": {"type": "pixel_color", "x": 100, "y": 100,
+                       "color": [0, 0, 255]},
+        })
+        self.assertTrue(failed["executed"])
+        self.assertFalse(failed["verified"])
+        self.assertFalse(failed["ok"])  # executed != verified, no fake success
+        self.assertEqual(
+            failed["verification"]["evidence"]["actual"], [255, 0, 0]
+        )
+
+    def test_health_reports_screen(self) -> None:
+        health = win_agent.MockBackend().health()
+        self.assertEqual(health["screen"]["dpi_scale"], 1.0)
+
+    def test_raw_sendkeys_passthrough_for_executor(self) -> None:
+        # console/executor.py sends raw SendKeys; combo parser must not
+        # reject it, while ctrl+s still converts instead of typing.
+        for spec in ("{ENTER}", "{LWIN}r", "notepad{ENTER}"):
+            sendkeys, modifiers = win_agent.key_spec_to_sendkeys(spec)
+            self.assertEqual(sendkeys, spec)
+            self.assertEqual(modifiers, [])
+        self.assertEqual(win_agent.key_spec_to_sendkeys("ctrl+s"), ("{Ctrl}s", ["ctrl"]))
+        with self.assertRaises(ValueError):
+            win_agent.key_spec_to_sendkeys("{ENTER")
+        backend = win_agent.MockBackend()
+        result = backend.act({"kind": "key", "key": "{LWIN}r"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["sendkeys"], "{LWIN}r")
+
+    def test_uia_drag_release_signature_and_no_default_waits(self) -> None:
+        # Guest 2026-12-30: ReleaseMouse(x, y) raised TypeError (it
+        # takes only waitTime) and default 0.5s waits made drag ~14s.
+        calls = []
+
+        class FakeAutomation:
+            def MoveTo(self, x, y, moveSpeed=1, waitTime=0.5):
+                calls.append(("MoveTo", x, y, moveSpeed, waitTime))
+
+            def PressMouse(self, x, y, waitTime=0.5):
+                calls.append(("PressMouse", x, y, waitTime))
+
+            def ReleaseMouse(self, waitTime=0.5):
+                calls.append(("ReleaseMouse", waitTime))
+
+        backend = object.__new__(win_agent.UiaBackend)
+        backend._framework = "uiautomation"
+        backend._automation = FakeAutomation()
+        backend._drag([(0, 0), (50, 50), (100, 100)], duration_ms=0)
+        self.assertEqual(calls[0], ("MoveTo", 0, 0, 0, 0))
+        self.assertEqual(calls[1], ("PressMouse", 0, 0, 0))
+        self.assertEqual(calls[-1], ("ReleaseMouse", 0))
+        self.assertTrue(all(c[-1] == 0 for c in calls))
+
+    def test_set_dpi_aware_noop_off_windows(self) -> None:
+        if win_agent.sys.platform != "win32":
+            self.assertFalse(win_agent._set_dpi_aware())
 
 
 if __name__ == "__main__":
